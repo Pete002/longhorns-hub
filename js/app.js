@@ -831,14 +831,14 @@
         return '<b>' + gs.length + ' for the archive</b>' + (g0.year ? ' · ' + esc(g0.year) : '') + (g0.album ? ' · ' + esc(g0.album) : '') +
           (g0.story ? '<div class="small">' + esc(g0.story) + '</div>' : '') +
           '<div class="ggrid">' + gs.map(function (g) {
-            return '<div>' + thumbBox(g, true) + '<div class="small">' + esc(g.caption || g.name || '') + (g.tags && g.tags.length ? ' · ' + g.tags.map(function (id) { return esc(shortName(Core.person(d, id))); }).join(', ') : '') +
+            return '<div>' + thumbBox(g, true) + '<div class="small">' + esc(g.caption || g.name || '') + (g.tags && g.tags.length ? ' · ' + g.tags.map(function (id) { return esc(shortName(Core.person(d, id) || (Core.pendingPerson(d, id) || {}).data)); }).join(', ') : '') +
               '</div><button type="button" class="btn sm ghost" data-fixphoto="' + g.id + '">Fix</button></div>';
           }).join('') + '</div>';
       case 'untag': return 'Took their tag off a photo';
       case 'photoinfo':
         var gq = Core.photo(d, x.photoId) || {};
         return '<b>Adds info to a photo</b> shared by ' + esc(gq.by || '?') + '<div class="ggrid"><div>' + thumbBox(gq, true) + '</div></div><div class="small">' +
-          [(x.tags || []).length ? 'In it: ' + x.tags.map(function (id) { return esc(shortName(Core.person(d, id))); }).join(', ') + (x.others ? ' and others' : '') : (x.others ? 'And others not in the tree' : ''),
+          [(x.tags || []).length ? 'In it: ' + x.tags.map(function (id) { return esc(shortName(Core.person(d, id) || (Core.pendingPerson(d, id) || {}).data)); }).join(', ') + (x.others ? ' and others' : '') : (x.others ? 'And others not in the tree' : ''),
            x.year ? 'When: ' + esc(yearText(x.year)) : '', x.caption ? 'Caption: "' + esc(x.caption) + '"' : '', x.comment ? 'Comment: "' + esc(x.comment) + '"' : ''].filter(Boolean).join('<br>') + '</div>';
       case 'copyreq': case 'takedown':
         var gp = Core.photo(d, x.photoId) || {};
@@ -1154,6 +1154,7 @@
       if (!t.tags.length && !t.others && !y && !cap && !cmt) return toast('Add a name, the year, a caption or a comment first');
       var extra = [], byId = resolveMe(me, extra);
       var selfOnly = t.tags.length === 1 && t.tags[0] === byId && !y && !cap && !cmt && !t.others;
+      extra = extra.concat(newTagPeople([t.tags], me.name, byId));
       sendSubs(extra.concat([{ type: 'photoinfo', by: me.name, byId: byId, data: { photoId: g.id, tags: t.tags, others: t.others, year: y, caption: cap, comment: cmt } }]), function () {
         toast(selfOnly ? 'You\'re tagged. Thanks!' : 'Sent to the committee. It shows once they approve it. Thanks!', 5000);
         render();
@@ -1167,20 +1168,50 @@
     return '<div class="tagbox"><div class="tag-chips"></div>' + pickerHtml('tag', "Who's in this? Type a name") +
       '<label class="check"><input type="checkbox" class="t-others"> And others we don\'t know</label></div>';
   }
-  function wireTags(box, tags, others) {
-    var chips = $('.tag-chips', box), pk;
+  /* Someone not in the tree yet can still be tagged: they go to the committee as a new person with the tag,
+     and approving one approves both (allowNew false for the committee's own Fix screen). */
+  var tagNew = {}; // new people picked in tag boxes, by id, until sent
+  function wireTags(box, tags, others, allowNew) {
+    var chips = $('.tag-chips', box), pk, input = $('.pick-input', box);
+    function label(id) { var p = P(id); return p ? esc(shortName(p)) : tagNew[id] ? esc(tagNew[id].name) + ' <span class="badge others">new</span>' : '?'; }
     function draw() {
-      chips.innerHTML = tags.map(function (id) { return '<span class="tagchip">' + esc(shortName(P(id))) + ' <button type="button" aria-label="Take off" data-x="' + id + '">✕</button></span>'; }).join('');
+      chips.innerHTML = tags.map(function (id) { return '<span class="tagchip">' + label(id) + ' <button type="button" aria-label="Take off" data-x="' + id + '">✕</button></span>'; }).join('');
       $$('[data-x]', chips).forEach(function (b) { b.onclick = function () { tags.splice(tags.indexOf(b.dataset.x), 1); draw(); }; });
     }
-    pk = wirePicker($('.picker', box), null, function (v) {
+    function add(v) {
       if (!v) return;
-      if (v.isNew) toast('Only people already in the tree can be tagged. Put other names in the caption.', 5000);
-      else if (tags.indexOf(v.id) < 0) tags.push(v.id);
-      setTimeout(function () { pk.set(null); $('.pick-input', box).value = ''; draw(); }, 0);
+      if (v.isNew && allowNew === false) toast('Only people already in the tree can be tagged here.', 5000);
+      else if (tags.indexOf(v.id) < 0) {
+        if (v.isNew) { tagNew[v.id] = v; toast(v.name + ' is new to the tree: they\'ll be added when the committee approves.', 5000); }
+        tags.push(v.id);
+      }
+    }
+    pk = wirePicker($('.picker', box), null, function (v) {
+      add(v); if (!v) return;
+      setTimeout(function () { pk.set(null); input.value = ''; draw(); }, 0);
     });
     $('.t-others', box).checked = !!others; draw();
-    return { get: function () { return { tags: tags.slice(), others: $('.t-others', box).checked }; } };
+    // Enter (or Go / Done on the phone keyboard) takes the typed name
+    input.addEventListener('keydown', function (e) { if (e.key === 'Enter' && input.value.trim().length >= 2 && !pk.peek()) { e.preventDefault(); pk.get(); } });
+    return {
+      get: function () {
+        // A name typed but not picked from the list still counts
+        if (input.value.trim().length >= 2 && !pk.peek()) { pk.get(); input.value = ''; }
+        return { tags: tags.slice(), others: $('.t-others', box).checked };
+      }
+    };
+  }
+  // The "new person" submissions for any new people among these tags (sent before the tags themselves)
+  function newTagPeople(tagLists, by, byId) {
+    var out = [], seen = {};
+    tagLists.forEach(function (list) {
+      (list || []).forEach(function (id) {
+        var v = tagNew[id]; if (!v || seen[id] || v.sent || id === byId) return;
+        seen[id] = true; v.sent = true;
+        out.push({ type: 'person', by: by, byId: byId, data: newPersonData(v) });
+      });
+    });
+    return out;
   }
   function yearPickers(cur) {
     var dec = Core.decadeOf(cur), yr = /^\d{4}$/.test(cur || '') ? cur : '';
@@ -1301,6 +1332,8 @@
           year: year, album: album, caption: it.caption || '', story: story, tags: tg.tags, others: tg.others, by: me.name, byId: me.id };
       });
       btn.disabled = true; btn.textContent = 'Saving…';
+      var newbies = newTagPeople(items.map(function (x) { return x.tags; }), me.name, me.id);
+      if (newbies.length) Api.queue(newbies);
       try {
         await Api.queuePhotos({ batch: batch, items: items, sub: { type: 'photos', by: me.name, byId: me.id, data: { batch: batch, ids: items.map(function (x) { return x.id; }), juniorsOk: true } } });
       } catch (e) { btn.disabled = false; btn.textContent = 'Send to the committee'; return toast('Could not save them on this phone: ' + e.message, 6000); }
@@ -1327,7 +1360,7 @@
       '<label>Who\'s in it</label>' + tagsHtml() +
       '<div class="row" style="margin-top:14px"><button class="btn" id="p-save">Save</button><button class="btn ghost" id="p-cancel">Cancel</button></div>');
     loadFiles(box);
-    var getYear = wireYear(box, g.year), tagger = wireTags($('.tagbox', box), (g.tags || []).slice(), g.others);
+    var getYear = wireYear(box, g.year), tagger = wireTags($('.tagbox', box), (g.tags || []).slice(), g.others, false);
     $('#p-cancel', box).onclick = closeModal;
     $('#p-save', box).onclick = async function () {
       var tg = tagger.get(), f = { caption: $('#p-cap', box).value, year: getYear(), album: $('#p-alb', box).value, story: $('#p-story', box).value, tags: tg.tags, others: tg.others };

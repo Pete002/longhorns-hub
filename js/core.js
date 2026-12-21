@@ -173,6 +173,16 @@ var Core = (function () {
     if (!person(st, c.byId)) throw new Error('Pick yourself in the tree before sharing photos');
     c.status = 'sending'; c.createdAt = now; st.photos.push(c); return c;
   }
+  // A tag can name someone still waiting to be added: approving the tag approves them too.
+  // Returns false if they were rejected or deleted (then the tag is dropped).
+  function tagReady(st, id, now) {
+    if (person(st, id)) return true;
+    var ps = pendingPerson(st, id); if (!ps) return false;
+    try { approve(st, ps.id, now); return !!person(st, id); } catch (e) { return false; }
+  }
+  function newInTags(st, ids) {
+    return (ids || []).filter(function (id) { return !person(st, id) && pendingPerson(st, id); }).map(function (id) { return pendingPerson(st, id).data.name; });
+  }
   function batchPhotos(st, d) { return (st.photos || []).filter(function (p) { return d.ids.indexOf(p.id) >= 0; }); }
 
   function addSubs(st, list, now) {
@@ -207,6 +217,14 @@ var Core = (function () {
     var f = [], d = s.data;
     function add(level, text) { f.push({ level: level, text: text }); }
     function knownOrPending(id) { return person(st, id) || pendingPerson(st, id); }
+    // New people named in tags: pass on their "could be the same as..." warnings
+    var warned = {};
+    function lookalikes(ids) {
+      (ids || []).forEach(function (id) {
+        var ps = !person(st, id) && pendingPerson(st, id); if (!ps || warned[id]) return; warned[id] = true;
+        flags(st, ps).forEach(function (x) { if (x.level === 'amber') add('amber', ps.data.name + ': ' + x.text.charAt(0).toLowerCase() + x.text.slice(1)); });
+      });
+    }
     if (s.type === 'person' || s.type === 'join') {
       st.people.forEach(function (p) {
         if (p.id === d.personId) return;
@@ -245,13 +263,20 @@ var Core = (function () {
     if (s.type === 'profile' && d.photo) add('info', 'Includes a photo - check it before approving');
     if (s.type === 'remove') add('amber', 'Approving wipes their photo, blurb, nickname and contact details. Their name stays in the tree.');
     if (s.type === 'join') add('info', 'Membership: add to the register once their $30 (or $50) arrives');
-    if (s.type === 'photos') add('amber', 'Check there are no recognisable current juniors (under 18)');
+    if (s.type === 'photos') {
+      add('amber', 'Check there are no recognisable current juniors (under 18)');
+      var nb = []; batchPhotos(st, d).forEach(function (g) { newInTags(st, g.tags).forEach(function (n) { if (nb.indexOf(n) < 0) nb.push(n); }); });
+      batchPhotos(st, d).forEach(function (g) { lookalikes(g.tags); });
+      if (nb.length) add('info', 'Approving also adds ' + nb.length + ' new ' + (nb.length > 1 ? 'people' : 'person') + ' tagged in them: ' + nb.join(', '));
+    }
     if (s.type === 'copyreq') add('info', 'Ask the person who shared it for the original, then tap Done');
     if (s.type === 'takedown') add('amber', 'Agreeing takes it out of the app. The file moves to the Removed folder in Drive.');
     if (['untag', 'copyreq', 'takedown', 'photoinfo'].indexOf(s.type) >= 0 && !photo(st, d.photoId)) add('red', 'That photo is no longer there');
     if (s.type === 'photoinfo') {
       var gi = photo(st, d.photoId) || {};
-      (d.tags || []).forEach(function (id) { if (!person(st, id)) add('red', 'Tags a person who is no longer in the tree'); });
+      (d.tags || []).forEach(function (id) { if (!person(st, id) && !pendingPerson(st, id)) add('red', 'Tags a person who is no longer in the tree'); });
+      var ni = newInTags(st, d.tags); if (ni.length) add('info', 'Approving also adds new to the tree: ' + ni.join(', '));
+      lookalikes(d.tags);
       if (d.caption && gi.caption && d.caption !== gi.caption) add('amber', 'Replaces the caption "' + gi.caption + '"');
       if (d.year && gi.year && d.year !== gi.year) add('info', 'Changes the year from ' + gi.year + ' to ' + d.year);
       if (d.comment) add('info', 'The comment shows under the photo once approved');
@@ -320,7 +345,11 @@ var Core = (function () {
         p.joinedAt = now;
         break;
       case 'photos':
-        batchPhotos(st, d).forEach(function (ph) { if (ph.status === 'pending') { ph.status = 'approved'; ph.reviewedAt = now; } });
+        batchPhotos(st, d).forEach(function (ph) {
+          if (ph.status !== 'pending') return;
+          ph.tags = (ph.tags || []).filter(function (id) { return tagReady(st, id, now); });
+          ph.status = 'approved'; ph.reviewedAt = now;
+        });
         break;
       case 'untag':
         ph = photo(st, d.photoId); if (ph) ph.tags = (ph.tags || []).filter(function (x) { return x !== d.personId; });
@@ -328,7 +357,7 @@ var Core = (function () {
       case 'copyreq': break; // the committee asks the person who shared it
       case 'photoinfo':
         ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
-        (d.tags || []).forEach(function (id) { if (person(st, id) && (ph.tags || []).indexOf(id) < 0) (ph.tags = ph.tags || []).push(id); });
+        (d.tags || []).forEach(function (id) { if (tagReady(st, id, now) && (ph.tags || []).indexOf(id) < 0) (ph.tags = ph.tags || []).push(id); });
         if (d.others) ph.others = true;
         if (d.year) ph.year = d.year;
         if (d.caption) ph.caption = d.caption;
@@ -438,7 +467,7 @@ var Core = (function () {
 
   return {
     uid: uid, empty: empty, norm: norm, similar: similar, nicks: nicks, person: person, link: link, seniorLink: seniorLink,
-    fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, isBelow: isBelow, countBelow: countBelow,
+    fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, pendingPerson: pendingPerson, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
     autoApprove: autoApprove, approveAll: approveAll,
     photo: photo, decadeOf: decadeOf, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,
