@@ -235,3 +235,4 @@ legend { font-weight: 700; color: var(--navy); padding: 0 6px; }
 .gsug-item { display: flex; flex-wrap: wrap; gap: 6px; justify-content: space-between; align-items: center; padding: 6px 0; border-top: 1px solid var(--line, #eee); }
 .gsug-item:first-of-type { border-top: 0; }
 .gsug-item .row { gap: 6px; }
+.gtag-sug { background: none; border: 1px dashed currentColor; border-radius: 12px; padding: 1px 8px; color: #8a94a6; font: inherit; cursor: pointer; opacity: .85; }
