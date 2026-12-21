@@ -241,11 +241,40 @@ var Core = (function () {
     if (!s || s.status !== 'pending') throw new Error('That item has already been dealt with');
     s.status = 'rejected'; s.reviewedAt = now;
   }
+  function hasLevel(st, s, level) { return flags(st, s).some(function (f) { return f.level === level; }); }
+  /* Safe items go straight in without waiting for the committee:
+     - someone adding themselves (no look-alike names already in)
+     - someone fixing their own details (no photo, since photos get a human look)
+     - the senior or fresher saying "yes, that's right" about their own link
+     Everything about other people still waits. Returns the ids that went straight in. */
+  function autoApprove(st, ids, now) {
+    var done = [];
+    (ids || []).forEach(function (id) {
+      var s = sub(st, id); if (!s || s.status !== 'pending' || !s.byId) return;
+      var d = s.data, l, safe = false;
+      if (s.type === 'person') safe = d.id === s.byId && !d.photo && !hasLevel(st, s, 'amber') && !hasLevel(st, s, 'red');
+      else if (s.type === 'profile') safe = d.personId === s.byId && !d.photo && !!person(st, d.personId);
+      else if (s.type === 'confirm') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
+      if (!safe) return;
+      try { approve(st, id, now); s.auto = true; done.push(id); } catch (e) { /* leave it for the committee */ }
+    });
+    return done;
+  }
+  // Approve everything waiting that has no red warning, oldest first. Returns how many went in.
+  function approveAll(st, now) {
+    var n = 0;
+    st.subs.filter(function (s) { return s.status === 'pending'; }).forEach(function (s) {
+      if (s.status !== 'pending' || hasLevel(st, s, 'red')) return; // may have been approved along with a link
+      try { approve(st, s.id, now); n++; } catch (e) { /* leave it */ }
+    });
+    return n;
+  }
   function adminAction(st, req, now) {
     var p;
     switch (req.action) {
       case 'approve': approve(st, req.id, now); break;
       case 'reject': reject(st, req.id, now); break;
+      case 'approveAll': return approveAll(st, now);
       case 'editPerson':
         p = person(st, req.id); if (!p) throw new Error('Person not found');
         var c = cleanProfile(Object.assign({}, req.fields, { photoConsent: true }), {});
@@ -276,6 +305,7 @@ var Core = (function () {
       if (!p.showContact) { delete p.email; delete p.phone; }
       delete p.joinedAt;
     });
+    copy.pending = copy.subs.filter(function (s) { return s.status === 'pending'; }).length; // just a number, for the committee banner
     delete copy.subs;
     return copy;
   }
@@ -284,6 +314,7 @@ var Core = (function () {
     uid: uid, empty: empty, norm: norm, similar: similar, nicks: nicks, person: person, link: link, seniorLink: seniorLink,
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
+    autoApprove: autoApprove, approveAll: approveAll,
     MAX_PHOTO: MAX_PHOTO
   };
 })();

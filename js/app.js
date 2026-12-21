@@ -66,7 +66,9 @@
     if (!Api.outbox().length) return;
     var r = await Api.flush(S.pin);
     updateChip();
-    if (r.sent) toast('Sent ' + r.sent + ' item' + (r.sent > 1 ? 's' : '') + ' for approval. Thanks!');
+    if (r.data) { S.data = r.data; store.set('lh-cache', S.data); S.admin = null; }
+    var wait = r.sent - r.auto;
+    if (r.sent) toast(wait ? 'Sent ' + wait + ' item' + (wait > 1 ? 's' : '') + ' for approval' + (r.auto ? ', the rest went straight in' : '') + '. Thanks!' : 'Saved. Thanks!');
     if (r.errors.length) toast('Could not send: ' + r.errors.join('; '), 6000);
   }
   async function adminCall(body) {
@@ -130,7 +132,7 @@
   /* ---------- Home ---------- */
   function homePage(v) {
     var d = st(), roots = d.people.filter(function (p) { return !Core.seniorLink(d, p.id); });
-    v.innerHTML =
+    v.innerHTML = '<div id="cbanner"></div>' +
       '<div class="card hero"><div class="big70">70 years</div><h1>of Vikings rugby</h1>' +
       '<p>Find yourself in the <b>Fresher Tree</b>: who your senior was, who your freshers are, and how far back your line goes.</p>' +
       '<input id="q" type="search" placeholder="Search a name or nickname"></div>' +
@@ -142,7 +144,7 @@
       tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
       tile('#/more', '📸', 'Got old photos?', 'The 70th archive is coming soon', true) +
       tile('#/more', '🏛️', 'Valhalla', 'Club archive and kiosk, coming soon', true) +
-      '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals</a>' +
+      '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals' + (S.adminPin && d.pending ? ' (' + d.pending + ' waiting)' : '') + '</a>' +
       (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
     var q = $('#q');
     q.oninput = function () {
@@ -152,6 +154,43 @@
       box.innerHTML = '<div class="card">' + (hits.length ? personList(hits) : '<p class="empty">Nobody by that name yet. <a href="#/add">Add them</a></p>') + '</div>';
     };
     void roots;
+    committeeBanner($('#cbanner'));
+  }
+  /* On a committee phone (admin PIN saved on this device), the home screen shows what is waiting,
+     with Approve / Reject buttons right there. */
+  var bannerLoading = false;
+  function committeeBanner(box) {
+    if (!box || !S.adminPin) return;
+    if (!S.admin) {
+      if ((st().pending || 0) > 0) box.innerHTML = '<div class="card cbanner"><b>⚠ ' + st().pending + ' approval' + (st().pending > 1 ? 's' : '') + ' waiting</b> <span class="small muted">Loading…</span></div>';
+      if (!bannerLoading && navigator.onLine) {
+        bannerLoading = true;
+        adminCall({ action: 'admin' }).then(function (r) { bannerLoading = false; if (r && route().page === 'home') committeeBanner($('#cbanner')); });
+      }
+      return;
+    }
+    var d = S.admin, pending = d.subs.filter(function (s) { return s.status === 'pending'; });
+    var btn = $('#view a[href="#/admin"]'); if (btn) btn.textContent = '🔑 Committee: approvals' + (pending.length ? ' (' + pending.length + ' waiting)' : '');
+    if (!pending.length) { box.innerHTML = ''; return; }
+    var show = pending.slice(0, 3);
+    box.innerHTML = '<div class="card cbanner"><h2 style="margin:0 0 8px">⚠ ' + pending.length + ' approval' + (pending.length > 1 ? 's' : '') + ' waiting</h2>' +
+      show.map(function (s) {
+        var isDispute = s.type === 'dispute';
+        return '<div class="citem"><div>' + describe(d, s) + '</div><div class="small muted">Sent by ' + esc(s.by) + '</div>' +
+          (s.flags || []).filter(function (f) { return f.level === 'red' || f.level === 'amber'; }).map(function (f) { return '<span class="flag ' + f.level + '">' + esc(f.text) + '</span>'; }).join('') +
+          '<div class="row" style="margin-top:8px"><button class="btn good" data-capprove="' + s.id + '">' + (isDispute ? 'Agree: take it out' : '✔ Approve') + '</button>' +
+          '<button class="btn danger" data-creject="' + s.id + '">' + (isDispute ? 'Keep it' : '✕ Reject') + '</button></div></div>';
+      }).join('') +
+      (pending.length > show.length ? '<a class="btn block ghost" href="#/admin">See all ' + pending.length + '</a>' : '') + '</div>';
+    function act(b, action, msg) {
+      b.onclick = async function () {
+        $$('button', box).forEach(function (x) { x.disabled = true; });
+        if (await adminCall({ action: action, id: b.dataset[action === 'approve' ? 'capprove' : 'creject'] })) toast(msg);
+        committeeBanner(box);
+      };
+    }
+    $$('[data-capprove]', box).forEach(function (b) { act(b, 'approve', 'Approved'); });
+    $$('[data-creject]', box).forEach(function (b) { act(b, 'reject', 'Done'); });
   }
   function tile(href, em, title, sub, soon) {
     return '<a class="tile' + (soon ? ' soon' : '') + '" href="' + href + '"><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span></a>';
@@ -635,12 +674,14 @@
       '<p class="small">Version ' + CONFIG.version + (Api.isDemo ? ' · demo mode' : '') + ' · ' + (n ? n + ' item(s) waiting to send' : 'nothing waiting to send') + '</p>' +
       '<div class="row">' + (n ? '<button class="btn sm" id="sendnow">Send now</button>' : '') +
       '<button class="btn sm ghost" id="reload">Refresh data</button>' +
+      '<button class="btn sm ghost" id="getlatest">Get latest version</button>' +
       '<a class="btn sm ghost" href="#/admin">Committee admin</a>' +
       '<button class="btn sm ghost" id="logout">Sign out</button>' +
       (Api.isDemo ? '<button class="btn sm danger" id="reset">Reset demo data</button>' : '') + '</div></div>';
     if ($('#forget')) $('#forget').onclick = function () { S.me = null; store.del('lh-me'); render(); };
     if ($('#sendnow')) $('#sendnow').onclick = function () { flush().then(render); };
     $('#reload').onclick = function () { refresh().then(function () { toast('Up to date'); }); };
+    $('#getlatest').onclick = function () { window.LH_checkForUpdate(); };
     $('#logout').onclick = function () { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; lockOut(); };
     if ($('#reset')) $('#reset').onclick = function () { Api.resetDemo(); store.del('lh-me'); S.me = null; S.admin = null; refresh().then(function () { toast('Demo data reset'); location.hash = '#/'; }); };
   }
@@ -700,7 +741,9 @@
   }
   function adminQueue(t, d, pending) {
     var done = d.subs.filter(function (s) { return s.status !== 'pending'; }).slice(-15).reverse();
-    t.innerHTML = (pending.length ? pending.map(function (s) {
+    var easy = pending.filter(function (s) { return !(s.flags || []).some(function (f) { return f.level === 'red'; }); }).length;
+    t.innerHTML = (easy > 1 ? '<button class="btn block good" id="approveall">✔ Approve all ' + easy + (easy < pending.length ? ' without a red warning' : '') + '</button>' : '') +
+      (pending.length ? pending.map(function (s) {
       var isDispute = s.type === 'dispute';
       return '<div class="card"><div>' + describe(d, s) + '</div>' + (s.data.photo ? '<img class="thumb" src="' + esc(s.data.photo) + '" alt="">' : '') +
         '<div class="small muted" style="margin:6px 0">Sent by ' + esc(s.by) + ' · ' + esc(new Date(s.createdAt).toLocaleString()) + '</div>' +
@@ -709,8 +752,14 @@
         '<button class="btn sm danger" data-reject="' + s.id + '">' + (isDispute ? 'Keep the link' : 'Reject') + '</button></div></div>';
     }).join('') : '<p class="empty">Nothing waiting. 🍺</p>') +
       (done.length ? '<h2>Recently dealt with</h2><div class="card small">' + done.map(function (s) {
-        return '<div style="padding:4px 0;border-bottom:1px solid #EDF3F8">' + (s.status === 'approved' ? '✔' : '✕') + ' ' + describe(d, s).replace(/<div[^>]*>.*?<\/div>/g, '') + ' <span class="muted">(' + esc(s.by) + ')</span></div>';
+        return '<div style="padding:4px 0;border-bottom:1px solid #EDF3F8">' + (s.status === 'approved' ? '✔' : '✕') + ' ' + describe(d, s).replace(/<div[^>]*>.*?<\/div>/g, '') + ' <span class="muted">(' + esc(s.by) + (s.auto ? ', went straight in' : s.reviewedBy === 'email' ? ', from email' : '') + ')</span></div>';
       }).join('') + '</div>' : '');
+    if ($('#approveall')) $('#approveall').onclick = async function () {
+      if (!confirm('Approve all ' + easy + '? Anything with a red warning stays for you to check.')) return;
+      this.disabled = true;
+      var r = await adminCall({ action: 'approveAll' });
+      if (r) { toast('Approved ' + (r.result || 0)); render(); } else this.disabled = false;
+    };
     $$('[data-approve]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'approve', id: b.dataset.approve })) { toast('Approved'); render(); } else b.disabled = false; }; });
     $$('[data-reject]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'reject', id: b.dataset.reject })) { toast('Done'); render(); } else b.disabled = false; }; });
   }
@@ -801,7 +850,36 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('online', function () { updateChip(); flush(); refresh(true); });
   window.addEventListener('offline', updateChip);
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  /* Updates: every time the app opens with signal it checks for a new version. If one arrives while the app is
+     still opening (nobody has typed anything yet) it switches over by itself. Later on, a bar says
+     "New version ready - tap to update" so nobody loses a half-filled form. */
+  var swReg = null, autoUpdate = true;
+  setTimeout(function () { autoUpdate = false; }, 10000);
+  document.addEventListener('input', function () { autoUpdate = false; }, true);
+  function showUpdateBar() {
+    if ($('#updbar')) return;
+    var b = document.createElement('button');
+    b.id = 'updbar'; b.className = 'updbar'; b.textContent = '✨ New version ready – tap to update';
+    b.onclick = function () { location.reload(); };
+    document.body.appendChild(b);
+  }
+  function checkForUpdate() { if (swReg && navigator.onLine) swReg.update().catch(function () {}); }
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (!hadController) { hadController = true; return; } // first install, nothing to update
+      if (autoUpdate) location.reload(); else showUpdateBar();
+    });
+    navigator.serviceWorker.register('sw.js').then(function (r) { swReg = r; checkForUpdate(); }).catch(function () {});
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) checkForUpdate(); });
+  }
+  window.LH_checkForUpdate = async function () {
+    if (!swReg) { location.reload(); return; }
+    toast('Checking for a new version…');
+    autoUpdate = true; // tapped on purpose, so switch straight over if there is one
+    try { await swReg.update(); } catch (e) {}
+    setTimeout(function () { if (!swReg.installing && !swReg.waiting) { autoUpdate = false; toast('You have the latest version (' + CONFIG.version + ')'); } }, 2500);
+  };
   $('#demo-banner').hidden = !Api.isDemo;
   render();
   if (S.pin) { refresh(true); flush(); }

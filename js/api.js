@@ -63,10 +63,10 @@ var Api = (function () {
     if (!isMember) return { ok: false, error: 'pin' };
     var st = demoLoad(), now = new Date().toISOString(), res = { ok: true, admin: isAdmin };
     if (req.action === 'data') { res.data = Core.view(st, false); return res; }
-    if (req.action === 'submit') res.ids = Core.addSubs(st, req.subs, now);
+    if (req.action === 'submit') { res.ids = Core.addSubs(st, req.subs, now); res.auto = Core.autoApprove(st, res.ids, now); }
     else {
       if (!isAdmin) return { ok: false, error: 'admin' };
-      if (req.action !== 'admin') Core.adminAction(st, req, now);
+      if (req.action !== 'admin') res.result = Core.adminAction(st, req, now);
     }
     demoSave(st);
     res.data = Core.view(st, isAdmin);
@@ -89,16 +89,16 @@ var Api = (function () {
   function setOutbox(list) { localStorage.setItem(OUT_KEY, JSON.stringify(list)); }
   function queue(subs) { var o = outbox(); o.push({ subs: subs, at: Date.now() }); setOutbox(o); }
   async function flush(pin) {
-    var o = outbox(), sent = 0, errors = [];
+    var o = outbox(), sent = 0, auto = 0, errors = [], data = null;
     while (o.length) {
       var item = o[0], res;
       try { res = await call({ action: 'submit', pin: pin, subs: item.subs }); }
       catch (e) { break; } // no signal - try later
-      if (res.ok) sent += item.subs.length;
+      if (res.ok) { sent += item.subs.length; auto += (res.auto || []).length; data = res.data || data; }
       else errors.push(res.error); // a real refusal: drop it so it does not block the rest
       o.shift(); setOutbox(o);
     }
-    return { sent: sent, left: o.length, errors: errors };
+    return { sent: sent, auto: auto, left: o.length, errors: errors, data: data };
   }
 
   return { call: call, isDemo: isDemo, queue: queue, flush: flush, outbox: outbox,
