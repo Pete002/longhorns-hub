@@ -308,8 +308,7 @@
   // Make sure "me" exists: a new name becomes a waiting "person" item
   function resolveMe(me, subs) {
     if (me.isNew && !me.sent) {
-      var d = { id: me.id, name: me.fullName || me.name };
-      if (me.fullName && Core.norm(me.fullName) !== Core.norm(me.name)) d.nickname = me.name;
+      var d = newPersonData(me);
       subs.push({ type: 'person', by: me.name, byId: me.id, data: d });
       me.sent = true;
     }
@@ -320,16 +319,28 @@
   /* ---------- person picker ---------- */
   function pickerHtml(key, placeholder) {
     return '<div class="picker" data-key="' + key + '"><div class="pick-chosen" hidden></div>' +
-      '<div class="pick-full" hidden><input type="text" autocomplete="off" placeholder="' +
-      (key === 'who' ? 'Your full name, if you typed a nickname (optional)' : 'Their full name, if you know it (optional)') + '"></div>' +
+      '<div class="pick-full" hidden><input type="text" autocomplete="off" data-who="' + (key === 'who' ? 1 : 0) + '"></div>' +
       '<input type="search" class="pick-input" autocomplete="off" placeholder="' + esc(placeholder) + '"><div class="pick-list"></div></div>';
   }
   // Returns { get, set }. A chosen value is { id, name, isNew }.
+  // A new person from a picker: typed nickname + optional full name, or typed full name + optional nickname(s)
+  function newPersonData(pick) {
+    var d = { id: pick.id, name: pick.fullName || pick.name }, nk = [];
+    if (pick.fullName && Core.norm(pick.fullName) !== Core.norm(pick.name)) nk.push(pick.name);
+    if (pick.extraNick) nk = nk.concat(Core.nicks({ nickname: pick.extraNick }));
+    if (nk.length) d.nickname = nk.join(', ');
+    return d;
+  }
   function wirePicker(el, initial, onChange, extraPeople) {
     var input = $('.pick-input', el), list = $('.pick-list', el), chosen = $('.pick-chosen', el), val = null;
     var full = $('.pick-full', el), fullInput = $('input', full);
+    // One word typed ("Crano") reads as a nickname: offer the full name. Two or more ("John Crane") reads as
+    // a full name: offer the nickname instead.
+    function typedFull(v) { return v && /\s/.test(v.name.trim()); }
     function set(v) {
       val = v || null;
+      // Someone saved as "new" earlier (e.g. "who are you") who has since been approved is no longer new
+      if (val && val.isNew && st().people.some(function (p) { return p.id === val.id; })) val = Object.assign({}, val, { isNew: false });
       if (val) {
         var p = P(val.id);
         chosen.innerHTML = avatar(p || { name: val.name }, 'xs') + '<span>' + esc(val.name) + (val.isNew ? ' <span class="badge others">new to the tree</span>' : nick(p)) + '</span><button type="button" class="x" aria-label="Clear">✕</button>';
@@ -338,14 +349,19 @@
       } else { chosen.hidden = true; input.hidden = false; }
       // A new name might only be a nickname: offer an optional box for the full name
       full.hidden = !(val && val.isNew && !val.sent);
-      fullInput.value = (val && val.fullName) || '';
+      var you = fullInput.dataset.who === '1';
+      fullInput.placeholder = typedFull(val)
+        ? (you ? 'Your nickname(s), if any (optional)' : 'Their nickname(s), if you know (optional)')
+        : (you ? 'Your full name, if you typed a nickname (optional)' : 'Their full name, if you know it (optional)');
+      fullInput.value = val ? (typedFull(val) ? (val.extraNick || '') : (val.fullName || '')) : '';
       if (onChange) onChange(val);
     }
-    // Blank, "?" or "dunno"-style answers mean "not known": the typed nickname stays as their name
+    // Blank, "?" or "dunno"-style answers mean "not known"
     fullInput.oninput = function () {
       if (!val) return;
       var f = fullInput.value.trim().replace(/\s+/g, ' ');
-      val.fullName = /^[?\-.\s]*$|^(dunno|don'?t know|unknown|not sure|n\/?a)$/i.test(f) ? '' : f;
+      if (/^[?\-.\s]*$|^(dunno|don'?t know|unknown|not sure|n\/?a)$/i.test(f)) f = '';
+      if (typedFull(val)) { val.extraNick = f; val.fullName = ''; } else { val.fullName = f; val.extraNick = ''; }
     };
     input.oninput = function () {
       var t = input.value.trim();
@@ -498,8 +514,7 @@
         if (pick.isNew && !alreadySent) {
           if (!made[pick.id]) {
             // What was typed may be a nickname: with a full name given, the full name leads and the typed one is a nickname
-            made[pick.id] = { id: pick.id, name: pick.fullName || pick.name };
-            if (pick.fullName && Core.norm(pick.fullName) !== Core.norm(pick.name)) made[pick.id].nickname = pick.name;
+            made[pick.id] = newPersonData(pick);
             subs.push({ type: 'person', by: by, byId: byId, data: made[pick.id] });
           }
           if (profile) {
