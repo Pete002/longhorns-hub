@@ -1,0 +1,762 @@
+/* Vikings Longhorns Hub - screens. Plain JavaScript, no frameworks. */
+(function () {
+  var $ = function (s, el) { return (el || document).querySelector(s); };
+  var $$ = function (s, el) { return Array.prototype.slice.call((el || document).querySelectorAll(s)); };
+  var store = {
+    get: function (k, d) { try { var v = JSON.parse(localStorage.getItem(k)); return v == null ? d : v; } catch (e) { return d; } },
+    set: function (k, v) { localStorage.setItem(k, JSON.stringify(v)); },
+    del: function (k) { localStorage.removeItem(k); }
+  };
+  var S = {
+    pin: store.get('lh-pin', ''),
+    adminPin: store.get('lh-admin-pin', ''),
+    me: store.get('lh-me', null),           // { id, name, isNew }
+    data: store.get('lh-cache', null),      // what members can see
+    admin: null,                            // full data for the admin
+    adminTab: 'queue'
+  };
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var toastTimer;
+  function toast(msg, ms) {
+    var t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.hidden = true; }, ms || 3500);
+  }
+  function st() { return S.data || Core.empty(); }
+  function P(id) { return Core.person(st(), id); }
+  function initials(name) { return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase(); }
+  function avatar(p, size) {
+    var cls = 'avatar' + (size ? ' ' + size : '');
+    if (p && p.photo) return '<img class="' + cls + '" src="' + esc(p.photo) + '" alt="" loading="lazy">';
+    return '<span class="' + cls + '">' + esc(initials(p && p.name)) + '</span>';
+  }
+  function nickList(p) { return Core.nicks(p).map(function (n) { return '"' + esc(n) + '"'; }).join(', '); }
+  function nick(p) { return Core.nicks(p).length ? ' <span class="nick">' + nickList(p) + '</span>' : ''; }
+  function shortName(p) { return p ? (Core.nicks(p)[0] || p.name) : '?'; } // first nickname for the tree
+  function memBadge(p) { return p && p.deceased ? ' <span class="badge mem">In Memoriam</span>' : ''; }
+  function linkBadge(l) {
+    return l.confirmed ? '<span class="badge ok">✔ Confirmed</span>' : '<span class="badge others">Added by ' + esc(l.addedBy || 'others') + '</span>';
+  }
+  function matches(p, q) { q = Core.norm(q); return !q || Core.norm(p.name).indexOf(q) >= 0 || Core.norm(p.nickname).indexOf(q) >= 0; }
+  function byName(a, b) { return String(a.name).localeCompare(String(b.name)); }
+  function byYear(a, b) { return String(a.year || '9999').localeCompare(String(b.year || '9999')); }
+
+  /* ---------- status chip ---------- */
+  function updateChip() {
+    var c = $('#chip'), n = Api.outbox().reduce(function (t, o) { return t + o.subs.length; }, 0);
+    var on = navigator.onLine;
+    c.className = 'chip' + (on ? '' : ' off');
+    c.textContent = (on ? 'Online' : 'No signal') + (n ? ' · ' + n + ' waiting to send' : '');
+  }
+
+  /* ---------- talking to the server ---------- */
+  async function refresh(quiet) {
+    try {
+      var res = await Api.call({ action: 'data', pin: S.pin });
+      if (!res.ok) { if (res.error === 'pin') return lockOut(); if (!quiet) toast(res.error); return; }
+      S.data = res.data; store.set('lh-cache', S.data); render();
+    } catch (e) { if (!quiet) toast('No signal - showing the last copy saved on this device'); }
+  }
+  async function flush() {
+    if (!Api.outbox().length) return;
+    var r = await Api.flush(S.pin);
+    updateChip();
+    if (r.sent) toast('Sent ' + r.sent + ' item' + (r.sent > 1 ? 's' : '') + ' for approval. Thanks!');
+    if (r.errors.length) toast('Could not send: ' + r.errors.join('; '), 6000);
+  }
+  async function adminCall(body) {
+    body.pin = S.adminPin;
+    var res;
+    try { res = await Api.call(body); } catch (e) { toast('No signal - try again when you are online'); return null; }
+    if (!res.ok) {
+      if (res.error === 'pin' || res.error === 'admin') { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; toast('Admin PIN not accepted'); render(); return null; }
+      toast(res.error, 6000); return null;
+    }
+    S.admin = res.data;
+    S.data = Core.view(res.data, false); store.set('lh-cache', S.data);
+    return res;
+  }
+  function lockOut() { S.pin = ''; store.del('lh-pin'); render(); }
+
+  /* ---------- router ---------- */
+  function route() {
+    var h = location.hash.replace(/^#\/?/, ''), q = {}, parts;
+    var qi = h.indexOf('?');
+    if (qi >= 0) { h.slice(qi + 1).split('&').forEach(function (kv) { var a = kv.split('='); q[a[0]] = decodeURIComponent(a[1] || ''); }); h = h.slice(0, qi); }
+    parts = h.split('/');
+    return { page: parts[0] || 'home', id: parts[1], q: q };
+  }
+  function render() {
+    updateChip();
+    var v = $('#view');
+    if (!S.pin) { $('#tabs').hidden = true; return pinScreen(v); }
+    $('#tabs').hidden = false;
+    var r = route();
+    var tab = { home: 'home', p: 'tree', tree: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more' }[r.page] || 'home';
+    $$('#tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === tab); });
+    var pages = { home: homePage, tree: treePage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage };
+    (pages[r.page] || homePage)(v, r);
+    window.scrollTo(0, 0);
+  }
+
+  /* ---------- PIN screen ---------- */
+  function pinScreen(v) {
+    v.innerHTML = '<div class="pin-screen card"><img src="icons/icon-192.png" alt="" style="width:88px;border-radius:18px">' +
+      '<h1>Vikings Longhorns Hub</h1><p class="muted">Enter the club PIN to come in.</p>' +
+      '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">' +
+      '<button class="btn block" id="go">Come in</button>' +
+      (Api.isDemo ? '<p class="small muted">Demo mode: club PIN ' + CONFIG.demoPins.club + ', admin PIN ' + CONFIG.demoPins.admin + '</p>' : '') +
+      '<p class="small muted">Ask a committee member for the PIN.</p></div>';
+    var go = async function () {
+      var pin = $('#pin').value.trim(); if (!pin) return;
+      $('#go').disabled = true;
+      try {
+        var res = await Api.call({ action: 'data', pin: pin });
+        if (!res.ok) { toast(res.error === 'pin' ? 'That PIN is not right' : res.error); $('#go').disabled = false; return; }
+        S.pin = pin; store.set('lh-pin', pin); S.data = res.data; store.set('lh-cache', S.data);
+        location.hash = '#/'; render(); flush();
+      } catch (e) { toast('No signal - you need signal the first time'); $('#go').disabled = false; }
+    };
+    $('#go').onclick = go;
+    $('#pin').onkeydown = function (e) { if (e.key === 'Enter') go(); };
+    $('#pin').focus();
+  }
+
+  /* ---------- Home ---------- */
+  function homePage(v) {
+    var d = st(), roots = d.people.filter(function (p) { return !Core.seniorLink(d, p.id); });
+    v.innerHTML =
+      '<div class="card hero"><div class="big70">70 years</div><h1>of Vikings rugby</h1>' +
+      '<p>Find yourself in the <b>Fresher Tree</b>: who your senior was, who your freshers are, and how far back your line goes.</p>' +
+      '<input id="q" type="search" placeholder="Search a name or nickname"></div>' +
+      '<div id="results"></div>' +
+      '<div class="grid2">' +
+      tile('#/tree', '🌳', 'The Fresher Tree', d.people.length + ' people, ' + d.links.length + ' links') +
+      tile('#/add', '➕', 'Add to the tree', 'You, your senior, your freshers') +
+      tile('#/join', '🤘', 'Join the Longhorns', '$30 for the year') +
+      tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
+      tile('#/more', '📸', 'Got old photos?', 'The 70th archive is coming soon', true) +
+      tile('#/more', '🏛️', 'Valhalla', 'Club archive and kiosk, coming soon', true) +
+      '</div>' + (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
+    var q = $('#q');
+    q.oninput = function () {
+      var t = q.value.trim(), box = $('#results');
+      if (!t) { box.innerHTML = ''; return; }
+      var hits = d.people.filter(function (p) { return matches(p, t); }).sort(byName).slice(0, 30);
+      box.innerHTML = '<div class="card">' + (hits.length ? personList(hits) : '<p class="empty">Nobody by that name yet. <a href="#/add">Add them</a></p>') + '</div>';
+    };
+    void roots;
+  }
+  function tile(href, em, title, sub, soon) {
+    return '<a class="tile' + (soon ? ' soon' : '') + '" href="' + href + '"><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span></a>';
+  }
+  function personList(list) {
+    return '<ul class="plist">' + list.map(function (p) {
+      return '<li><a href="#/p/' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + nick(p) + memBadge(p) + '</span></a></li>';
+    }).join('') + '</ul>';
+  }
+
+  /* ---------- Tree ---------- */
+  function nodeHtml(id, focus, depth, openDepth) {
+    var d = st(), p = P(id), kids = Core.fresherLinks(d, id).sort(byYear);
+    var sl = Core.seniorLink(d, id);
+    var chip = '<a class="node' + (id === focus ? ' focus' : '') + '" href="#/p/' + id + '">' + avatar(p, 'xs') +
+      '<span>' + esc(shortName(p)) + (sl && sl.year ? ' <small>' + esc(sl.year) + '</small>' : '') + '</span></a>';
+    var collapsed = depth >= openDepth && kids.length;
+    var html = '<li class="' + (collapsed ? 'collapsed' : '') + '"><div class="node-row">' +
+      '<button class="toggle' + (kids.length ? '' : ' none') + '" data-toggle aria-label="Show or hide freshers">' + (kids.length ? (collapsed ? '+' + Core.countBelow(d, id) : '−') : '') + '</button>' + chip + '</div>';
+    if (kids.length) html += '<ul>' + kids.map(function (l) { return nodeHtml(l.fresherId, focus, depth + 1, openDepth); }).join('') + '</ul>';
+    return html + '</li>';
+  }
+  function wireToggles(el) {
+    $$('[data-toggle]', el).forEach(function (b) {
+      b.onclick = function () {
+        var li = b.closest('li'), c = li.classList.toggle('collapsed');
+        var id = (li.querySelector('a.node').getAttribute('href') || '').split('/').pop();
+        b.textContent = c ? '+' + Core.countBelow(st(), id) : '−';
+      };
+    });
+  }
+  function treePage(v) {
+    var d = st();
+    var roots = d.people.filter(function (p) { return !Core.seniorLink(d, p.id) && Core.fresherLinks(d, p.id).length; })
+      .sort(function (a, b) { return Core.countBelow(d, b.id) - Core.countBelow(d, a.id); });
+    var loose = d.people.filter(function (p) { return !Core.seniorLink(d, p.id) && !Core.fresherLinks(d, p.id).length; }).sort(byName);
+    var looking = d.people.filter(function (p) { return p.seniorState === 'looking' && !Core.seniorLink(d, p.id); }).sort(byName);
+    var orphans = d.people.filter(function (p) { return p.seniorState === 'unknown' && !Core.seniorLink(d, p.id); }).sort(byName);
+    var keen = d.people.filter(function (p) { return p.freshersState === 'open'; }).sort(byName);
+    function box(title, help, list) { return list.length ? '<div class="card"><h3>' + title + ' (' + list.length + ')</h3><p class="small muted">' + help + '</p>' + personList(list) + '</div>' : ''; }
+    v.innerHTML = '<h1>The Fresher Tree</h1><p class="muted">Each line starts with someone whose senior we don\'t know yet. Tap a name to see their page, or + to open their freshers.</p>' +
+      box('🙋 Looking for a senior', 'No senior yet. Seniors, here\'s your chance.', looking) +
+      box('🤝 Keen to take a fresher', 'Seniors with room for one more.', keen) +
+      box('❓ Orphans: who was their senior?', 'They had a senior but nobody remembers who. Know? Tap them and add it.', orphans) +
+      (roots.length ? roots.map(function (r) {
+        return '<div class="card"><h3>' + esc(r.name) + nick(r) + memBadge(r) + ' <span class="small muted">· ' + Core.countBelow(d, r.id) + ' below</span></h3>' +
+          '<div class="tree-wrap"><ul class="tree">' + nodeHtml(r.id, null, 0, 3) + '</ul></div></div>';
+      }).join('') : '<p class="empty">Nothing in the tree yet. <a href="#/add">Be the first</a></p>') +
+      (loose.length ? '<div class="card"><h3>Not connected yet (' + loose.length + ')</h3><p class="small muted">Know their senior or freshers? <a href="#/add">Add them</a>.</p>' + personList(loose) + '</div>' : '');
+    wireToggles(v);
+  }
+
+  /* ---------- Person page ---------- */
+  function personPage(v, r) {
+    var d = st(), p = P(r.id);
+    if (!p) { v.innerHTML = '<p class="empty">That person is not in the tree (yet). <a href="#/">Back</a></p>'; return; }
+    var sl = Core.seniorLink(d, p.id), fl = Core.fresherLinks(d, p.id).sort(byYear);
+    var chain = [], cur = sl, guard = 0;
+    while (cur && guard++ < 60) { chain.unshift(cur.seniorId); cur = Core.seniorLink(d, cur.seniorId); }
+    var contact = (p.email || p.phone) ? '<div class="note">' + (p.phone ? '📞 <a href="tel:' + esc(p.phone.replace(/\s/g, '')) + '">' + esc(p.phone) + '</a><br>' : '') +
+      (p.email ? '✉️ <a href="mailto:' + esc(p.email) + '">' + esc(p.email) + '</a>' : '') + '</div>' : '';
+    function relRow(l, otherId, role) {
+      var o = P(otherId);
+      return '<div class="rel">' + avatar(o) + '<div class="who"><a href="#/p/' + otherId + '">' + esc(o ? o.name : '?') + '</a>' + nick(o) + memBadge(o) +
+        '<div class="small muted">' + role + (l.year ? ' · ' + esc(l.year) : '') + (l.note ? ' · ' + esc(l.note) : '') + '</div>' +
+        '<div class="acts">' + linkBadge(l) +
+        (!l.confirmed ? '<button class="btn sm good" data-confirm="' + l.id + '">Yes, that\'s right</button>' : '') +
+        '<button class="btn sm ghost" data-dispute="' + l.id + '">That\'s not right</button></div></div></div>';
+    }
+    v.innerHTML =
+      '<div class="card"><div class="profile-head">' + avatar(p, 'lg') + '<div><h1>' + esc(p.name) + '</h1>' +
+      (p.nickname ? '<div class="muted">' + nickList(p) + '</div>' : '') + memBadge(p) +
+      '<div class="small muted" style="margin-top:4px">' + (sl ? '1 senior' : 'Senior not known yet') + ' · ' + fl.length + ' fresher' + (fl.length === 1 ? '' : 's') +
+      ' · ' + Core.countBelow(d, p.id) + ' in their line</div></div></div>' +
+      (p.blurb ? '<p style="margin-top:12px">' + esc(p.blurb) + '</p>' : '') + contact + '</div>' +
+      '<div class="card"><h2 style="margin-top:0">Senior</h2>' + (sl ? relRow(sl, sl.seniorId, 'Senior') : '<p>' + seniorStateText(p) + '</p>') +
+      '<a class="btn sm ghost" href="#/add?about=' + p.id + '">' + (sl ? 'Fix their senior' : 'Add their senior') + '</a></div>' +
+      '<div class="card"><h2 style="margin-top:0">Freshers</h2>' + (fl.length ? fl.map(function (l) { return relRow(l, l.fresherId, 'Fresher'); }).join('') : '<p>' + freshersStateText(p) + '</p>') +
+      '<a class="btn sm ghost" href="#/add?about=' + p.id + '">Add a fresher</a></div>' +
+      '<div class="card"><h2 style="margin-top:0">Their line</h2><div class="tree-wrap">' +
+      (chain.length ? '<div class="lineage">' + chain.map(function (id) { var o = P(id); return '<div class="node-row"><span class="toggle none"></span><a class="node" href="#/p/' + id + '">' + avatar(o, 'xs') + '<span>' + esc(shortName(o)) + '</span></a></div><div class="up">↓</div>'; }).join('') + '</div>' : '') +
+      '<ul class="tree">' + nodeHtml(p.id, p.id, 0, 4) + '</ul></div></div>' +
+      '<div class="row"><a class="btn ghost" href="#/add?about=' + p.id + '">Add or fix details</a>' +
+      '<button class="btn danger" id="remove">Remove my details</button></div>' +
+      (S.adminPin ? '<p><button class="btn sm ghost" id="admin-edit">Admin: edit this person</button></p>' : '');
+    wireToggles(v);
+    $$('[data-confirm]', v).forEach(function (b) { b.onclick = function () { confirmLink(b.dataset.confirm); }; });
+    $$('[data-dispute]', v).forEach(function (b) { b.onclick = function () { disputeLink(b.dataset.dispute); }; });
+    $('#remove').onclick = function () { removeMe(p); };
+    if ($('#admin-edit')) $('#admin-edit').onclick = async function () { if (!S.admin) await adminCall({ action: 'admin' }); if (S.admin) editPerson(p.id); };
+  }
+
+  function seniorStateText(p) {
+    if (p.seniorState === 'looking') return '<span class="badge others">Looking for a senior</span> No senior yet. Fancy taking them on? Let the committee know.';
+    if (p.seniorState === 'unknown') return '<span class="badge">Orphan</span> Had a senior, but nobody remembers who. <b>Know who it was?</b> Add it below.';
+    return '<span class="muted">Not known yet.</span>';
+  }
+  function freshersStateText(p) {
+    if (p.freshersState === 'open') return '<span class="badge ok">Keen to take a fresher</span> No freshers yet.';
+    if (p.freshersState === 'none') return 'No freshers yet.';
+    return '<span class="muted">None recorded yet.</span>';
+  }
+  function linkText(l) { return Core.nameOf(st(), l.seniorId) + ' was senior to ' + Core.nameOf(st(), l.fresherId); }
+  function modal(html) { $('#modal-box').innerHTML = html; $('#modal').hidden = false; return $('#modal-box'); }
+  function closeModal() { $('#modal').hidden = true; $('#modal-box').innerHTML = ''; }
+  $('#modal').addEventListener('click', function (e) { if (e.target.id === 'modal') closeModal(); });
+
+  function whoBlock() {
+    return '<label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname');
+  }
+  function sendSubs(subs, done) {
+    Api.queue(subs); updateChip();
+    if (!navigator.onLine) toast('Saved on this phone. It will send when you have signal.', 5000);
+    flush().then(function () { if (done) done(); });
+  }
+  function confirmLink(linkId) {
+    var l = Core.link(st(), linkId); if (!l) return;
+    var box = modal('<h2>Confirm this link</h2><p><b>' + esc(linkText(l)) + '</b>' + (l.year ? ' (' + esc(l.year) + ')' : '') + '</p>' + whoBlock() +
+      '<p class="small muted">It shows as Confirmed once the senior or the fresher says yes and the committee approves.</p>' +
+      '<div class="row"><button class="btn" id="ok">Yes, that\'s right</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    var who = wirePicker($('.picker', box), S.me);
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = who.get(); if (!me) return toast('Pick who you are first');
+      var extra = [], byId = resolveMe(me, extra);
+      sendSubs(extra.concat([{ type: 'confirm', by: me.name, byId: byId, data: { linkId: linkId } }]));
+      closeModal();
+    };
+  }
+  function disputeLink(linkId) {
+    var l = Core.link(st(), linkId); if (!l) return;
+    var box = modal('<h2>Something not right?</h2><p><b>' + esc(linkText(l)) + '</b></p>' + whoBlock() +
+      '<label for="cmt">What is wrong?</label><textarea id="cmt" placeholder="e.g. My senior was actually Thommo, in 1994"></textarea>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send to the committee</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    var who = wirePicker($('.picker', box), S.me);
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = who.get(); if (!me) return toast('Pick who you are first');
+      var c = $('#cmt').value.trim(); if (!c) return toast('Say what is wrong so the committee can fix it');
+      var extra = [], byId = resolveMe(me, extra);
+      sendSubs(extra.concat([{ type: 'dispute', by: me.name, byId: byId, data: { linkId: linkId, comment: c } }]));
+      closeModal();
+    };
+  }
+  function removeMe(p) {
+    var box = modal('<h2>Remove details</h2><p>This asks the committee to remove the photo, blurb, nickname and contact details for <b>' + esc(p.name) + '</b>. ' +
+      'Their name stays in the tree so their freshers are not left without a senior.</p>' + whoBlock() +
+      '<label for="cmt">Anything to add? (optional)</label><textarea id="cmt"></textarea>' +
+      '<div class="row" style="margin-top:12px"><button class="btn danger" id="ok">Ask to remove</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    var who = wirePicker($('.picker', box), S.me);
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = who.get(); if (!me) return toast('Pick who you are first');
+      var extra = [], byId = resolveMe(me, extra);
+      sendSubs(extra.concat([{ type: 'remove', by: me.name, byId: byId, data: { personId: p.id, comment: $('#cmt').value } }]));
+      closeModal();
+    };
+  }
+  // Make sure "me" exists: a new name becomes a waiting "person" item
+  function resolveMe(me, subs) {
+    if (me.isNew && !me.sent) {
+      subs.push({ type: 'person', by: me.name, byId: me.id, data: { id: me.id, name: me.name } });
+      me.sent = true;
+    }
+    S.me = me; store.set('lh-me', me);
+    return me.id;
+  }
+
+  /* ---------- person picker ---------- */
+  function pickerHtml(key, placeholder) {
+    return '<div class="picker" data-key="' + key + '"><div class="pick-chosen" hidden></div>' +
+      '<input type="search" autocomplete="off" placeholder="' + esc(placeholder) + '"><div class="pick-list"></div></div>';
+  }
+  // Returns { get, set }. A chosen value is { id, name, isNew }.
+  function wirePicker(el, initial, onChange, extraPeople) {
+    var input = $('input', el), list = $('.pick-list', el), chosen = $('.pick-chosen', el), val = null;
+    function set(v) {
+      val = v || null;
+      if (val) {
+        var p = P(val.id);
+        chosen.innerHTML = avatar(p || { name: val.name }, 'xs') + '<span>' + esc(val.name) + (val.isNew ? ' <span class="badge others">new</span>' : nick(p)) + '</span><button type="button" class="x" aria-label="Clear">✕</button>';
+        chosen.hidden = false; input.hidden = true; list.innerHTML = '';
+        $('.x', chosen).onclick = function () { set(null); input.value = ''; input.focus(); };
+      } else { chosen.hidden = true; input.hidden = false; }
+      if (onChange) onChange(val);
+    }
+    input.oninput = function () {
+      var t = input.value.trim();
+      if (t.length < 1) { list.innerHTML = ''; return; }
+      var pool = st().people.concat(extraPeople ? extraPeople() : []);
+      var hits = pool.filter(function (p) { return matches(p, t); }).sort(byName).slice(0, 8);
+      list.innerHTML = hits.map(function (p) {
+        return '<button type="button" data-id="' + p.id + '">' + avatar(p, 'xs') + '<span>' + esc(p.name) + nick(p) + memBadge(p) + '</span></button>';
+      }).join('') + (t.length >= 2 ? '<button type="button" class="new" data-new>➕ Not listed? Add "' + esc(t) + '" as a new person</button>' : '');
+      $$('button', list).forEach(function (b) {
+        b.onclick = function () {
+          if (b.dataset.new !== undefined) set({ id: Core.uid('p'), name: t.replace(/\s+/g, ' '), isNew: true });
+          else { var p = pool.filter(function (x) { return x.id === b.dataset.id; })[0]; set({ id: p.id, name: p.name, isNew: !!p.isNew }); }
+        };
+      });
+    };
+    input.onblur = function () { setTimeout(function () { list.innerHTML = ''; }, 250); };
+    input.onfocus = input.oninput;
+    if (initial) set(initial);
+    // If someone typed a name but didn't tap the list: use the person whose name or nickname
+    // matches exactly, otherwise treat it as a new person (the committee sees a "new" flag).
+    function get() {
+      if (val) return val;
+      var t = input.value.trim().replace(/\s+/g, ' ');
+      if (t.length < 2) return null;
+      var pool = st().people.concat(extraPeople ? extraPeople() : []), k = Core.norm(t);
+      var hits = pool.filter(function (p) { return Core.norm(p.name) === k || Core.nicks(p).some(function (n) { return Core.norm(n) === k; }); });
+      if (hits.length === 1) set({ id: hits[0].id, name: hits[0].name, isNew: !!hits[0].isNew });
+      else set({ id: Core.uid('p'), name: t, isNew: true });
+      return val;
+    }
+    return { get: get, set: set, peek: function () { return val; } };
+  }
+
+  /* ---------- photo: shrink on the phone before sending ---------- */
+  async function loadImage(file) {
+    var blob = new Blob([await file.arrayBuffer()], { type: file.type || 'image/jpeg' });
+    try {
+      return await new Promise(function (res, rej) {
+        var img = new Image(), url = URL.createObjectURL(blob);
+        img.onload = function () { res(img); }; img.onerror = rej; img.src = url;
+      });
+    } catch (e) { return await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
+  }
+  async function shrinkPhoto(file) {
+    var img = await loadImage(file), size = 420, q = 0.82;
+    for (var i = 0; i < 12; i++) {
+      var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, s = Math.min(1, size / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      var url = c.toDataURL('image/jpeg', q);
+      if (url.length <= Core.MAX_PHOTO - 2000) return url;
+      if (q > 0.55) q -= 0.08; else size = Math.round(size * 0.85);
+    }
+    throw new Error('Could not make that photo small enough');
+  }
+  function wirePhoto(input, preview, onDone) {
+    input.onchange = async function () {
+      var f = input.files && input.files[0]; if (!f) return;
+      var copy = new File([await f.arrayBuffer()], f.name || 'photo.jpg', { type: f.type });
+      input.value = '';
+      try { var url = await shrinkPhoto(copy); preview.innerHTML = '<img class="thumb" src="' + url + '" alt="">'; onDone(url); }
+      catch (e) { toast('Could not read that photo. Try another one.'); }
+    };
+  }
+
+  /* ---------- Add to the tree ---------- */
+  function addPage(v, r) {
+    var aboutPerson = r.q.about ? P(r.q.about) : null;
+    v.innerHTML = '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. The committee checks everything before it goes in the tree.</p>' +
+      '<fieldset><legend>You</legend><label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname') +
+      '<p class="small muted">So we can show who added what, for example "Added by Walshy".</p></fieldset>' +
+      '<fieldset><legend>Who is this about?</legend>' +
+      '<label class="check"><input type="radio" name="about" value="me" ' + (aboutPerson ? '' : 'checked') + '> Me</label>' +
+      '<label class="check"><input type="radio" name="about" value="other" ' + (aboutPerson ? 'checked' : '') + '> Someone else (for example an old member)</label>' +
+      '<div id="about-other" hidden>' + pickerHtml('about', 'Their name or nickname') + '</div></fieldset>' +
+      '<fieldset><legend id="lg-senior">Senior</legend><p class="small muted">Everyone has only one senior.</p>' +
+      '<select id="s-state"><option value="">I know who (pick below)</option><option value="looking">No senior yet: looking for one</option>' +
+      '<option value="unknown">Not sure who it was: an orphan</option><option value="skip">Skip this for now</option></select>' +
+      '<div id="senior-pick"><label>Senior</label>' + pickerHtml('senior', 'Senior\'s name or nickname') +
+      '<div class="grid2"><div><label for="s-year">Year</label><input id="s-year" type="text" inputmode="numeric" placeholder="e.g. 1994 or not sure"></div>' +
+      '<div><label for="s-note">Note</label><input id="s-note" type="text" placeholder="optional"></div></div></div></fieldset>' +
+      '<fieldset><legend id="lg-freshers">Freshers</legend>' +
+      '<select id="fr-state"><option value="">Has freshers (add below)</option><option value="none">No freshers yet</option>' +
+      '<option value="open">No freshers yet: keen to take one</option><option value="skip">Skip this for now</option></select>' +
+      '<div id="fresher-pick"><div id="freshers"></div>' +
+      '<button type="button" class="btn sm ghost" id="add-fresher" style="margin-top:10px">+ Add a fresher</button></div></fieldset>' +
+      '<fieldset><legend>Profile (optional)</legend>' +
+      '<label for="f-nick">Nickname(s)</label><input id="f-nick" type="text" placeholder="e.g. Walshy, Pistol">' +
+      '<p class="small muted">Got more than one? Separate them with commas.</p>' +
+      '<label for="f-blurb">A bit about them</label><textarea id="f-blurb" placeholder="Position, years played, best story..."></textarea>' +
+      '<label>Photo</label><input id="f-photo" type="file" accept="image/*"><div id="f-prev"></div>' +
+      '<label class="check" id="consent-row" hidden><input id="f-consent" type="checkbox"> This photo is of me, or I have their OK to share it</label>' +
+      '<label class="check" id="deceased-row" hidden><input id="f-deceased" type="checkbox"> They have passed away (shows an In Memoriam badge)</label>' +
+      '<div id="contact">' +
+      '<label for="f-email">Email</label><input id="f-email" type="email" autocomplete="email">' +
+      '<label for="f-phone">Phone</label><input id="f-phone" type="tel" autocomplete="tel">' +
+      '<div class="note">Optional. Your email and phone are recorded in the <b>Longhorns register</b> so the committee can reach you. ' +
+      'They are <b>not shown in the app</b> unless you tick the box below.</div>' +
+      '<label class="check"><input id="f-show" type="checkbox"> Show my email and phone to other members</label></div>' +
+      '</fieldset>' +
+      '<button class="btn block" id="send">Send to the committee</button>';
+
+    var photo = '';
+    var who = wirePicker($('[data-key=who]', v), S.me, null, formNewPeople);
+    var about = wirePicker($('[data-key=about]', v), aboutPerson ? { id: aboutPerson.id, name: aboutPerson.name } : null, null, formNewPeople);
+    var senior = wirePicker($('[data-key=senior]', v), null, null, formNewPeople);
+    var fresherPicks = [];
+    function formNewPeople() { // new names typed elsewhere in this form show up in the other pickers too
+      var all = [who && who.peek(), about && about.peek(), senior && senior.peek()].concat(fresherPicks.map(function (f) { return f.pick.peek(); }));
+      var seen = {};
+      return all.filter(function (x) { return x && x.isNew && !seen[x.id] && (seen[x.id] = true); }).map(function (x) { return { id: x.id, name: x.name, isNew: true }; });
+    }
+    function addFresherRow() {
+      var row = document.createElement('div'); row.className = 'fresher-row';
+      row.innerHTML = pickerHtml('fr', 'Fresher\'s name or nickname');
+      $('#freshers').appendChild(row);
+      fresherPicks.push({ pick: wirePicker($('.picker', row), null, null, formNewPeople) });
+    }
+    addFresherRow();
+    $('#add-fresher').onclick = addFresherRow;
+    function aboutMode() {
+      var other = $('input[name=about]:checked', v).value === 'other';
+      $('#about-other').hidden = !other;
+      $('#contact').hidden = other;          // only people can add their own contact details
+      $('#deceased-row').hidden = !other;
+      $('#lg-senior').textContent = other ? 'Their senior' : 'My senior';
+      $('#lg-freshers').textContent = other ? 'Their freshers' : 'My freshers';
+    }
+    $$('input[name=about]', v).forEach(function (x) { x.onchange = aboutMode; });
+    aboutMode();
+    $('#s-state').onchange = function () { var known = !$('#s-state').value; $('#senior-pick').hidden = !known; if (!known) senior.set(null); };
+    $('#fr-state').onchange = function () { $('#fresher-pick').hidden = !!$('#fr-state').value; };
+    wirePhoto($('#f-photo'), $('#f-prev'), function (url) { photo = url; $('#consent-row').hidden = false; });
+
+    $('#send').onclick = function () {
+      var me = who.get(); if (!me) return toast('Start with who you are');
+      var other = $('input[name=about]:checked', v).value === 'other';
+      var subject = other ? about.get() : me;
+      if (!subject) return toast('Pick who this is about');
+      if (photo && !$('#f-consent').checked) return toast('Tick the box to say you have OK to share the photo');
+      var subs = [], made = {};
+      var by = me.name, byId = me.id;
+      // Returns the person id. A new name becomes a "person" item (once); profile details ride along with it,
+      // or go as a "profile" item for someone already in the tree (or already sent earlier).
+      function ensure(pick, profile) {
+        var alreadySent = S.me && S.me.id === pick.id && S.me.sent;
+        if (pick.isNew && !alreadySent) {
+          if (!made[pick.id]) { made[pick.id] = { id: pick.id, name: pick.name }; subs.push({ type: 'person', by: by, byId: byId, data: made[pick.id] }); }
+          if (profile) Object.assign(made[pick.id], profile);
+        } else if (profile) subs.push({ type: 'profile', by: by, byId: byId, data: Object.assign({ personId: pick.id }, profile) });
+        return pick.id;
+      }
+      var prof = {};
+      var nk = $('#f-nick').value.trim(), bl = $('#f-blurb').value.trim();
+      if (nk) prof.nickname = nk;
+      if (bl) prof.blurb = bl;
+      if (photo) { prof.photo = photo; prof.photoConsent = true; }
+      if (other && $('#f-deceased').checked) prof.deceased = true;
+      var ss = $('#s-state').value, fs = $('#fr-state').value;
+      if (ss === 'looking' || ss === 'unknown') prof.seniorState = ss;
+      if (fs === 'none' || fs === 'open') prof.freshersState = fs;
+      var noFreshers = !!fs;
+      if (!other) {
+        var em = $('#f-email').value.trim(), ph = $('#f-phone').value.trim();
+        if (em) prof.email = em;
+        if (ph) prof.phone = ph;
+        if ((em || ph)) prof.showContact = $('#f-show').checked;
+      }
+      var hasProf = Object.keys(prof).length > 0;
+      var sp = senior.get();
+      if (noFreshers) fresherPicks.forEach(function (f) { f.pick.set(null); });
+      if (!sp && !fresherPicks.some(function (f) { return f.pick.get(); }) && !hasProf)
+        return toast('Add a senior, a fresher or some profile details first');
+      ensure(me);
+      var subjectId = ensure(subject, hasProf ? prof : null);
+      if (sp) {
+        if (sp.id === subjectId) return toast('Someone cannot be their own senior');
+        subs.push({ type: 'link', by: by, byId: byId, data: { seniorId: ensure(sp), fresherId: subjectId, year: $('#s-year').value.trim(), note: $('#s-note').value.trim() } });
+      }
+      for (var i = 0; i < fresherPicks.length; i++) {
+        var fp = fresherPicks[i].pick.get(); if (!fp) continue;
+        if (fp.id === subjectId) return toast('Someone cannot be their own fresher');
+        if (sp && fp.id === sp.id) return toast('The same person cannot be both senior and fresher');
+        subs.push({ type: 'link', by: by, byId: byId, data: { seniorId: subjectId, fresherId: ensure(fp), year: '', note: '' } });
+      }
+      var real = subs;
+      if (me.isNew) me.sent = true;
+      S.me = me; store.set('lh-me', me);
+      var n = real.length;
+      sendSubs(real, function () {
+        v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
+          '<p>' + n + ' item' + (n > 1 ? 's' : '') + ' sent to the committee. They show in the tree once approved.</p>' +
+          '<a class="btn block" href="#/add">Add more</a><a class="btn block ghost" href="#/tree">See the tree</a></div>';
+      });
+    };
+  }
+
+  /* ---------- Support / Join ---------- */
+  function bankBox(b, ref) {
+    function line(k, v) { return '<div><span>' + k + ': <b>' + esc(v) + '</b></span><button type="button" data-copy="' + esc(v) + '">Copy</button></div>'; }
+    return '<div class="bankbox">' + line('Name', b.name) + line('BSB', b.bsb) + line('Account', b.account) + '<div><span>Reference: <b>' + esc(ref) + '</b></span></div></div>';
+  }
+  function wireCopy(v) {
+    $$('[data-copy]', v).forEach(function (b) {
+      b.onclick = function () { (navigator.clipboard ? navigator.clipboard.writeText(b.dataset.copy) : Promise.reject()).then(function () { toast('Copied'); }, function () { toast(b.dataset.copy); }); };
+    });
+  }
+  function supportPage(v) {
+    v.innerHTML = '<h1>Support the club</h1><p class="muted">2027 is the Vikings\' 70th year. Here is how you can help.</p>' +
+      '<a class="card tile" href="#/join" style="display:block"><span class="em">🤘</span><b>Join or renew the Longhorns</b><span class="small muted">$30 for the year, or $50 clears everything</span></a>' +
+      CONFIG.donate.map(function (d) {
+        return '<div class="card"><h2 style="margin-top:0">Donate to ' + esc(d.title) + '</h2><p>' + esc(d.text) + '</p>' +
+          (d.bank ? bankBox(d.bank, d.reference) : '<p class="note">' + esc(d.todo) + '</p>') + '</div>';
+      }).join('') +
+      '<div class="card tile soon"><span class="em">📸</span><b>Share old photos and stories</b><span class="small muted">The 70th archive is coming soon</span></div>';
+    wireCopy(v);
+  }
+  function joinPage(v) {
+    var j = CONFIG.join, me = S.me && P(S.me.id);
+    v.innerHTML = '<div class="card hero"><h1>Be a Longhorn</h1><p>' + esc(j.who) + '</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">Fees</h2><ul>' + j.fees.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' +
+      '<h2>What members get</h2><ul>' + j.perks.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' +
+      '<h2>How to pay</h2>' + bankBox(j.bank, j.reference) + '<p class="small muted">' + esc(j.contact) + '</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">Let us know you\'ve joined</h2>' +
+      '<label for="j-name">Name</label><input id="j-name" type="text" value="' + esc(me ? me.name : (S.me ? S.me.name : '')) + '">' +
+      '<label for="j-email">Email</label><input id="j-email" type="email" autocomplete="email">' +
+      '<label for="j-phone">Phone</label><input id="j-phone" type="tel" autocomplete="tel">' +
+      '<label for="j-cmt">Anything else? (optional)</label><textarea id="j-cmt" placeholder="e.g. Paid $50 today"></textarea>' +
+      '<div class="note">Recorded in the Longhorns register for the committee only. Not shown in the app.</div>' +
+      '<button class="btn block" id="j-send">Send to the treasurer</button></div>';
+    wireCopy(v);
+    $('#j-send').onclick = function () {
+      var name = $('#j-name').value.trim(), em = $('#j-email').value.trim(), ph = $('#j-phone').value.trim();
+      if (!name) return toast('Put your name in');
+      if (!em && !ph) return toast('Leave an email or phone so the treasurer can reach you');
+      var data = { name: name, email: em, phone: ph, comment: $('#j-cmt').value.trim() };
+      if (S.me && !S.me.isNew && Core.norm(S.me.name) === Core.norm(name)) data.personId = S.me.id;
+      sendSubs([{ type: 'join', by: name, byId: data.personId || '', data: data }], function () {
+        v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Welcome aboard!</h1><p>The treasurer will tick you off once your payment arrives.</p><a class="btn block" href="#/">Home</a></div>';
+      });
+    };
+  }
+
+  /* ---------- More / settings ---------- */
+  function morePage(v) {
+    var n = Api.outbox().reduce(function (t, o) { return t + o.subs.length; }, 0);
+    v.innerHTML = '<h1>More</h1>' +
+      '<div class="card"><h2 style="margin-top:0">Who you are</h2><p>' + (S.me ? 'Set as <b>' + esc(S.me.name) + '</b>' : 'Not set yet') + '</p>' +
+      (S.me ? '<button class="btn sm ghost" id="forget">Not you? Clear this</button>' : '') + '</div>' +
+      '<div class="card"><h2 style="margin-top:0">Coming next</h2><p>📸 <b>The 70th archive</b>: upload old photos, stories, clippings and files, tagged with the people in them.</p>' +
+      '<p>🏛️ <b>Valhalla kiosk</b>: the archive and tree on the clubhouse PC, with a photo slideshow when nobody is using it.</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">Privacy</h2><p class="small">Contact details are kept for the Longhorns register and are only shown to members if the person ticks "show my details". ' +
+      'Everything sent in is checked by the committee before it appears. Anyone can ask to have their details removed from their page.</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">This device</h2>' +
+      '<p class="small">Version ' + CONFIG.version + (Api.isDemo ? ' · demo mode' : '') + ' · ' + (n ? n + ' item(s) waiting to send' : 'nothing waiting to send') + '</p>' +
+      '<div class="row">' + (n ? '<button class="btn sm" id="sendnow">Send now</button>' : '') +
+      '<button class="btn sm ghost" id="reload">Refresh data</button>' +
+      '<a class="btn sm ghost" href="#/admin">Committee admin</a>' +
+      '<button class="btn sm ghost" id="logout">Sign out</button>' +
+      (Api.isDemo ? '<button class="btn sm danger" id="reset">Reset demo data</button>' : '') + '</div></div>';
+    if ($('#forget')) $('#forget').onclick = function () { S.me = null; store.del('lh-me'); render(); };
+    if ($('#sendnow')) $('#sendnow').onclick = function () { flush().then(render); };
+    $('#reload').onclick = function () { refresh().then(function () { toast('Up to date'); }); };
+    $('#logout').onclick = function () { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; lockOut(); };
+    if ($('#reset')) $('#reset').onclick = function () { Api.resetDemo(); store.del('lh-me'); S.me = null; S.admin = null; refresh().then(function () { toast('Demo data reset'); location.hash = '#/'; }); };
+  }
+
+  /* ---------- Admin ---------- */
+  function describe(d, s) {
+    var x = s.data, n = function (id) { return '<b>' + esc(Core.nameOf(d, id)) + '</b>'; };
+    var l = x.linkId ? Core.link(d, x.linkId) : null;
+    var lt = l ? n(l.seniorId) + ' → senior of ' + n(l.fresherId) : '<i>a link that is no longer there</i>';
+    var prof = function () {
+      var bits = [];
+      if (x.nickname) bits.push('Nickname(s): ' + nickList(x));
+      if (x.blurb) bits.push('Blurb: ' + esc(x.blurb));
+      if (x.email) bits.push('Email: ' + esc(x.email));
+      if (x.phone) bits.push('Phone: ' + esc(x.phone));
+      if (x.email || x.phone) bits.push(x.showContact ? 'Happy to show contact details' : 'Contact details private');
+      if (x.deceased) bits.push('Passed away');
+      if (x.seniorState) bits.push(x.seniorState === 'looking' ? 'No senior yet: looking for one' : 'Orphan: not sure who their senior was');
+      if (x.freshersState) bits.push(x.freshersState === 'open' ? 'No freshers yet: keen to take one' : 'No freshers yet');
+      return bits.length ? '<div class="small">' + bits.join('<br>') + '</div>' : '';
+    };
+    switch (s.type) {
+      case 'person': return 'New person: <b>' + esc(x.name) + '</b>' + prof();
+      case 'profile': return 'Profile update for ' + n(x.personId) + prof();
+      case 'link': return n(x.seniorId) + ' was senior to ' + n(x.fresherId) + (x.year ? ' (' + esc(x.year) + ')' : '') + (x.note ? '<div class="small">' + esc(x.note) + '</div>' : '');
+      case 'confirm': return 'Says this is right: ' + lt;
+      case 'dispute': return 'Says this is wrong: ' + lt + '<div class="small">"' + esc(x.comment) + '"</div>';
+      case 'remove': return 'Asks to remove the details of ' + n(x.personId) + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
+      case 'join': return 'Membership: <b>' + esc(x.name) + '</b><div class="small">' + [x.email, x.phone, x.comment].filter(Boolean).map(esc).join('<br>') + '</div>';
+    }
+    return esc(s.type);
+  }
+  function adminPage(v) {
+    if (!S.adminPin) {
+      v.innerHTML = '<div class="pin-screen card"><h1>Committee admin</h1><p class="muted">Enter the admin PIN.</p>' +
+        '<input id="apin" type="password" autocomplete="off" placeholder="Admin PIN"><button class="btn block" id="ago">Open</button></div>';
+      var go = async function () {
+        S.adminPin = $('#apin').value.trim(); if (!S.adminPin) return;
+        if (await adminCall({ action: 'admin' })) { store.set('lh-admin-pin', S.adminPin); render(); }
+      };
+      $('#ago').onclick = go; $('#apin').onkeydown = function (e) { if (e.key === 'Enter') go(); };
+      return;
+    }
+    if (!S.admin) { v.innerHTML = '<p class="empty">Loading…</p>'; adminCall({ action: 'admin' }).then(function (r) { if (r) render(); }); return; }
+    var d = S.admin, pending = d.subs.filter(function (s) { return s.status === 'pending'; });
+    v.innerHTML = '<h1>Committee admin</h1><div class="subtabs">' +
+      ['queue:Waiting (' + pending.length + ')', 'people:People', 'backup:Backup'].map(function (t) {
+        var a = t.split(':'); return '<button data-tab="' + a[0] + '" class="' + (S.adminTab === a[0] ? 'on' : '') + '">' + a[1] + '</button>';
+      }).join('') + '</div><div id="atab"></div>' +
+      '<p><button class="btn sm ghost" id="alock">Lock admin on this device</button></p>';
+    $$('.subtabs button', v).forEach(function (b) { b.onclick = function () { S.adminTab = b.dataset.tab; render(); }; });
+    $('#alock').onclick = function () { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; location.hash = '#/more'; };
+    var t = $('#atab');
+    if (S.adminTab === 'queue') adminQueue(t, d, pending);
+    else if (S.adminTab === 'people') adminPeople(t, d);
+    else adminBackup(t, d);
+  }
+  function adminQueue(t, d, pending) {
+    var done = d.subs.filter(function (s) { return s.status !== 'pending'; }).slice(-15).reverse();
+    t.innerHTML = (pending.length ? pending.map(function (s) {
+      var isDispute = s.type === 'dispute';
+      return '<div class="card"><div>' + describe(d, s) + '</div>' + (s.data.photo ? '<img class="thumb" src="' + esc(s.data.photo) + '" alt="">' : '') +
+        '<div class="small muted" style="margin:6px 0">Sent by ' + esc(s.by) + ' · ' + esc(new Date(s.createdAt).toLocaleString()) + '</div>' +
+        (s.flags || []).map(function (f) { return '<span class="flag ' + f.level + '">' + esc(f.text) + '</span>'; }).join('') +
+        '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (isDispute ? 'Agree: take link out' : 'Approve') + '</button>' +
+        '<button class="btn sm danger" data-reject="' + s.id + '">' + (isDispute ? 'Keep the link' : 'Reject') + '</button></div></div>';
+    }).join('') : '<p class="empty">Nothing waiting. 🍺</p>') +
+      (done.length ? '<h2>Recently dealt with</h2><div class="card small">' + done.map(function (s) {
+        return '<div style="padding:4px 0;border-bottom:1px solid #EDF3F8">' + (s.status === 'approved' ? '✔' : '✕') + ' ' + describe(d, s).replace(/<div[^>]*>.*?<\/div>/g, '') + ' <span class="muted">(' + esc(s.by) + ')</span></div>';
+      }).join('') + '</div>' : '');
+    $$('[data-approve]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'approve', id: b.dataset.approve })) { toast('Approved'); render(); } else b.disabled = false; }; });
+    $$('[data-reject]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'reject', id: b.dataset.reject })) { toast('Done'); render(); } else b.disabled = false; }; });
+  }
+  function adminPeople(t, d) {
+    t.innerHTML = '<input id="aq" type="search" placeholder="Search people"><div class="card" id="alist" style="margin-top:10px"></div>';
+    function draw() {
+      var q = $('#aq').value, list = d.people.filter(function (p) { return matches(p, q); }).sort(byName);
+      $('#alist').innerHTML = '<p class="small muted">' + list.length + ' people. Tap to edit.</p><ul class="plist">' + list.map(function (p) {
+        return '<li><a href="#" data-edit="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + nick(p) + memBadge(p) +
+          ((p.email || p.phone) ? ' <span class="badge">' + (p.showContact ? 'contact shown' : 'contact private') + '</span>' : '') + '</span></a></li>';
+      }).join('') + '</ul>';
+      $$('[data-edit]', t).forEach(function (a) { a.onclick = function (e) { e.preventDefault(); editPerson(a.dataset.edit); }; });
+    }
+    $('#aq').oninput = draw; draw();
+  }
+  function opts(list, cur) { return list.map(function (o) { return '<option value="' + o[0] + '"' + ((cur || '') === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>'; }).join(''); }
+  function editPerson(id) {
+    var d = S.admin, p = Core.person(d, id); if (!p) return;
+    var sl = Core.seniorLink(d, id), fl = Core.fresherLinks(d, id);
+    var linkRow = function (l, label) { return '<div class="row" style="justify-content:space-between;padding:4px 0"><span>' + label + '</span><button class="btn sm danger" data-dellink="' + l.id + '">Take out</button></div>'; };
+    var box = modal('<h2>Edit ' + esc(p.name) + '</h2>' +
+      '<label>Name</label><input id="e-name" type="text" value="' + esc(p.name) + '">' +
+      '<label>Nickname(s), separated by commas</label><input id="e-nick" type="text" value="' + esc(p.nickname) + '">' +
+      '<label>Blurb</label><textarea id="e-blurb">' + esc(p.blurb) + '</textarea>' +
+      '<label>Photo</label><div id="e-prev">' + (p.photo ? '<img class="thumb" src="' + esc(p.photo) + '" alt="">' : '<span class="muted small">No photo</span>') + '</div>' +
+      '<div class="row"><input id="e-photo" type="file" accept="image/*">' + (p.photo ? '<button class="btn sm danger" id="e-nophoto" type="button">Remove photo</button>' : '') + '</div>' +
+      '<label>Email</label><input id="e-email" type="email" value="' + esc(p.email) + '">' +
+      '<label>Phone</label><input id="e-phone" type="tel" value="' + esc(p.phone) + '">' +
+      '<label class="check"><input id="e-show" type="checkbox" ' + (p.showContact ? 'checked' : '') + '> Show contact details to members</label>' +
+      '<label class="check"><input id="e-dec" type="checkbox" ' + (p.deceased ? 'checked' : '') + '> In Memoriam</label>' +
+      '<label>Senior status (when none is recorded)</label><select id="e-ss">' + opts([['', 'Not said'], ['looking', 'Looking for a senior'], ['unknown', 'Orphan: not sure who']], p.seniorState) + '</select>' +
+      '<label>Fresher status (when none are recorded)</label><select id="e-fs">' + opts([['', 'Not said'], ['none', 'No freshers yet'], ['open', 'Keen to take a fresher']], p.freshersState) + '</select>' +
+      '<h3>Links</h3>' + (sl ? linkRow(sl, 'Senior: ' + esc(Core.nameOf(d, sl.seniorId))) : '') +
+      fl.map(function (l) { return linkRow(l, 'Fresher: ' + esc(Core.nameOf(d, l.fresherId))); }).join('') + (!sl && !fl.length ? '<p class="small muted">None</p>' : '') +
+      '<div class="row" style="margin-top:14px"><button class="btn" id="e-save">Save</button><button class="btn ghost" id="e-cancel">Cancel</button>' +
+      '<button class="btn danger" id="e-del">Delete person</button></div>');
+    var newPhoto;
+    wirePhoto($('#e-photo', box), $('#e-prev', box), function (url) { newPhoto = url; });
+    if ($('#e-nophoto', box)) $('#e-nophoto', box).onclick = function () { newPhoto = ''; $('#e-prev', box).innerHTML = '<span class="muted small">Photo will be removed</span>'; };
+    $('#e-cancel', box).onclick = closeModal;
+    $$('[data-dellink]', box).forEach(function (b) {
+      b.onclick = async function () { if (!confirm('Take this link out of the tree?')) return; if (await adminCall({ action: 'deleteLink', id: b.dataset.dellink })) { toast('Link taken out'); editPerson(id); render(); } };
+    });
+    $('#e-save', box).onclick = async function () {
+      var f = { name: $('#e-name', box).value, nickname: $('#e-nick', box).value, blurb: $('#e-blurb', box).value, email: $('#e-email', box).value,
+        phone: $('#e-phone', box).value, showContact: $('#e-show', box).checked, deceased: $('#e-dec', box).checked,
+        seniorState: $('#e-ss', box).value, freshersState: $('#e-fs', box).value };
+      if (newPhoto !== undefined) f.photo = newPhoto;
+      if (await adminCall({ action: 'editPerson', id: id, fields: f })) { toast('Saved'); closeModal(); render(); }
+    };
+    $('#e-del', box).onclick = async function () {
+      if (!confirm('Delete ' + p.name + ' completely? This cannot be undone.')) return;
+      if (await adminCall({ action: 'deletePerson', id: id })) { toast('Deleted'); closeModal(); location.hash = '#/admin'; render(); }
+    };
+  }
+  function csv(rows) { return rows.map(function (r) { return r.map(function (c) { c = String(c == null ? '' : c); return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(','); }).join('\r\n'); }
+  async function saveFile(name, text, type) {
+    var file = new File([text], name, { type: type });
+    if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Android/.test(navigator.userAgent)) {
+      try { await navigator.share({ files: [file], title: name }); return; } catch (e) { if (e.name === 'AbortError') return; }
+    }
+    var a = document.createElement('a'); a.href = URL.createObjectURL(file); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  }
+  function adminBackup(t, d) {
+    var today = new Date().toISOString().slice(0, 10);
+    t.innerHTML = '<div class="card"><p>Save these to OneDrive › Vikings_Longhorns › <b>Fresher_Tree</b>. ' +
+      'The people file includes private contact details, so keep it in the committee folder only.</p>' +
+      '<button class="btn block" id="b-people">People (CSV for Excel)</button>' +
+      '<button class="btn block" id="b-links">Fresher links (CSV for Excel)</button>' +
+      '<button class="btn block ghost" id="b-json">Full backup (JSON)</button>' +
+      '<p class="small muted">' + d.people.length + ' people · ' + d.links.length + ' links</p></div>';
+    $('#b-people').onclick = function () {
+      saveFile(today + '_Longhorns_Fresher-Tree_People.csv', csv([['Name', 'Nickname', 'Email', 'Phone', 'Show contact', 'In Memoriam', 'Senior', 'Freshers', 'Added by']].concat(
+        d.people.slice().sort(byName).map(function (p) {
+          var sl = Core.seniorLink(d, p.id);
+          return [p.name, p.nickname, p.email, p.phone, p.showContact ? 'Yes' : 'No', p.deceased ? 'Yes' : '', sl ? Core.nameOf(d, sl.seniorId) : '',
+            Core.fresherLinks(d, p.id).map(function (l) { return Core.nameOf(d, l.fresherId); }).join('; '), p.createdBy];
+        }))), 'text/csv');
+    };
+    $('#b-links').onclick = function () {
+      saveFile(today + '_Longhorns_Fresher-Tree_Links.csv', csv([['Senior', 'Fresher', 'Year', 'Note', 'Status', 'Added by']].concat(
+        d.links.map(function (l) { return [Core.nameOf(d, l.seniorId), Core.nameOf(d, l.fresherId), l.year, l.note, l.confirmed ? 'Confirmed' : 'Added by others', l.addedBy]; }))), 'text/csv');
+    };
+    $('#b-json').onclick = function () { saveFile(today + '_Longhorns_Fresher-Tree_Backup.json', JSON.stringify(d, null, 1), 'application/json'); };
+  }
+
+  /* ---------- start ---------- */
+  window.addEventListener('hashchange', render);
+  window.addEventListener('online', function () { updateChip(); flush(); refresh(true); });
+  window.addEventListener('offline', updateChip);
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(function () {});
+  $('#demo-banner').hidden = !Api.isDemo;
+  render();
+  if (S.pin) { refresh(true); flush(); }
+})();

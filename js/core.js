@@ -1,0 +1,290 @@
+/* Vikings Longhorns Hub - shared rules.
+   This same file runs in the app (demo mode) and in Google Apps Script (paste it in as Core.gs),
+   so the checks and approvals behave the same in both places.
+   State: { people: [], links: [], subs: [] }
+     person: { id, name, nickname, blurb, photo, email, phone, showContact, deceased, removed, createdBy, createdAt }
+     link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
+     sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
+var Core = (function () {
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join'];
+  var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
+
+  function uid(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function empty() { return { people: [], links: [], subs: [] }; }
+  function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(); }
+
+  function lev(a, b) {
+    var m = a.length, n = b.length, prev = [], cur, i, j;
+    for (j = 0; j <= n; j++) prev[j] = j;
+    for (i = 1; i <= m; i++) {
+      cur = [i];
+      for (j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      prev = cur;
+    }
+    return prev[n];
+  }
+  function similar(a, b) {
+    a = norm(a); b = norm(b);
+    if (!a || !b) return false;
+    if (a === b) return true;
+    if (Math.min(a.length, b.length) >= 5 && (a.indexOf(b) >= 0 || b.indexOf(a) >= 0)) return true;
+    return lev(a, b) <= (Math.max(a.length, b.length) > 8 ? 2 : 1);
+  }
+
+  function person(st, id) { for (var i = 0; i < st.people.length; i++) if (st.people[i].id === id) return st.people[i]; return null; }
+  function link(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].id === id) return st.links[i]; return null; }
+  function sub(st, id) { for (var i = 0; i < st.subs.length; i++) if (st.subs[i].id === id) return st.subs[i]; return null; }
+  function seniorLink(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].fresherId === id) return st.links[i]; return null; }
+  function fresherLinks(st, id) { return st.links.filter(function (l) { return l.seniorId === id; }); }
+  function pendingPerson(st, id) {
+    return st.subs.filter(function (s) { return s.type === 'person' && s.status === 'pending' && s.data.id === id; })[0] || null;
+  }
+  // A person can have several nicknames, kept in one field separated by commas: "Walshy, Walsh"
+  function nicks(p) { return String((p && p.nickname) || '').split(/\s*[,;/]\s*/).filter(Boolean); }
+  function displayName(p) {
+    if (!p) return 'Unknown';
+    var n = nicks(p);
+    return n.length ? p.name + ' "' + n.join('", "') + '"' : p.name;
+  }
+  function nameOf(st, id) {
+    var p = person(st, id); if (p) return displayName(p);
+    var s = pendingPerson(st, id); return s ? s.data.name + ' (new)' : 'Unknown person';
+  }
+  // Is `id` somewhere below `topId` in the tree?
+  function isBelow(st, topId, id) {
+    var seen = {}, stack = [topId];
+    while (stack.length) {
+      var cur = stack.pop(); if (seen[cur]) continue; seen[cur] = true;
+      var fl = fresherLinks(st, cur);
+      for (var i = 0; i < fl.length; i++) { if (fl[i].fresherId === id) return true; stack.push(fl[i].fresherId); }
+    }
+    return false;
+  }
+  function countBelow(st, id) {
+    var n = 0, stack = [id], seen = {};
+    while (stack.length) {
+      var cur = stack.pop(); if (seen[cur]) continue; seen[cur] = true;
+      fresherLinks(st, cur).forEach(function (l) { n++; stack.push(l.fresherId); });
+    }
+    return n;
+  }
+
+  /* ---------- cleaning what comes in from the app ---------- */
+  function str(v, n) { return String(v == null ? '' : v).slice(0, n).trim(); }
+  var PROFILE = { name: 80, nickname: 150, blurb: 800, email: 120, phone: 40 };
+  function cleanProfile(d, c) {
+    Object.keys(PROFILE).forEach(function (k) { if (d[k] !== undefined) c[k] = str(d[k], PROFILE[k]); });
+    if (c.nickname) c.nickname = nicks(c).join(', ');
+    ['showContact', 'deceased'].forEach(function (k) { if (d[k] !== undefined) c[k] = !!d[k]; });
+    // seniorState: '' | 'looking' (no senior yet, wants one) | 'unknown' (an orphan: had one, nobody knows who)
+    // freshersState: '' | 'none' (no freshers yet) | 'open' (keen to take a fresher)
+    if (d.seniorState !== undefined) c.seniorState = ['looking', 'unknown'].indexOf(d.seniorState) >= 0 ? d.seniorState : '';
+    if (d.freshersState !== undefined) c.freshersState = ['none', 'open'].indexOf(d.freshersState) >= 0 ? d.freshersState : '';
+    if (d.photo !== undefined && d.photo !== '') {
+      var p = String(d.photo);
+      if (!/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(p) || p.length > MAX_PHOTO) throw new Error('Photo is not a small JPEG');
+      if (!d.photoConsent) throw new Error('Photo needs the "I have their OK" tick');
+      c.photo = p;
+    }
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw new Error('Email does not look right: ' + c.email);
+    return c;
+  }
+  function cleanId(v, prefix) {
+    var s = str(v, 40);
+    if (!new RegExp('^' + prefix + '_[a-z0-9]+$').test(s)) throw new Error('Bad id');
+    return s;
+  }
+  function clean(raw) {
+    raw = raw || {};
+    if (TYPES.indexOf(raw.type) < 0) throw new Error('Unknown kind of submission');
+    var d = raw.data || {}, c = {};
+    switch (raw.type) {
+      case 'person': c.id = cleanId(d.id, 'p'); cleanProfile(d, c); if (!c.name) throw new Error('A name is needed'); break;
+      case 'profile': c.personId = cleanId(d.personId, 'p'); cleanProfile(d, c); break;
+      case 'link': c.seniorId = cleanId(d.seniorId, 'p'); c.fresherId = cleanId(d.fresherId, 'p'); c.year = str(d.year, 20); c.note = str(d.note, 300); break;
+      case 'confirm': c.linkId = cleanId(d.linkId, 'l'); break;
+      case 'dispute': c.linkId = cleanId(d.linkId, 'l'); c.comment = str(d.comment, 300); break;
+      case 'remove': c.personId = cleanId(d.personId, 'p'); c.comment = str(d.comment, 300); break;
+      case 'join':
+        c.name = str(d.name, 80); c.email = str(d.email, 120); c.phone = str(d.phone, 40); c.comment = str(d.comment, 300);
+        if (d.personId) c.personId = cleanId(d.personId, 'p');
+        if (!c.name) throw new Error('A name is needed');
+        if (!c.email && !c.phone) throw new Error('Leave an email or phone so the treasurer can reach you');
+        break;
+    }
+    return { type: raw.type, by: str(raw.by, 80) || 'Someone', byId: raw.byId ? cleanId(raw.byId, 'p') : '', data: c };
+  }
+
+  function addSubs(st, list, now) {
+    if (!Array.isArray(list) || !list.length) throw new Error('Nothing to send');
+    if (list.length > 40) throw new Error('Too many items in one go');
+    var cleaned = list.map(clean); // check everything before saving anything
+    cleaned.forEach(function (s) {
+      if (s.type === 'person' && (person(st, s.data.id) || pendingPerson(st, s.data.id))) throw new Error('Duplicate id');
+    });
+    return cleaned.map(function (s) {
+      s.id = uid('s'); s.status = 'pending'; s.createdAt = now; st.subs.push(s); return s.id;
+    });
+  }
+
+  /* ---------- checks shown to the admin ---------- */
+  function flags(st, s) {
+    var f = [], d = s.data;
+    function add(level, text) { f.push({ level: level, text: text }); }
+    function knownOrPending(id) { return person(st, id) || pendingPerson(st, id); }
+    if (s.type === 'person' || s.type === 'join') {
+      st.people.forEach(function (p) {
+        if (p.id === d.personId) return;
+        var pn = nicks(p).map(norm), dn = nicks(d).map(norm);
+        if (similar(p.name, d.name) || nicks(p).some(function (n) { return similar(n, d.name); }) ||
+            dn.some(function (n) { return pn.indexOf(n) >= 0; }))
+          add('amber', 'Could be the same as ' + displayName(p) + ' who is already in');
+      });
+      st.subs.forEach(function (o) {
+        if (o.id !== s.id && o.status === 'pending' && o.type === 'person' && similar(o.data.name, d.name))
+          add('amber', 'Another waiting new person has a similar name: ' + o.data.name);
+      });
+    }
+    if (s.type === 'person') add('info', 'New person');
+    if (s.type === 'link') {
+      var sn = nameOf(st, d.seniorId), fr = nameOf(st, d.fresherId);
+      [d.seniorId, d.fresherId].forEach(function (id) { if (!knownOrPending(id)) add('red', 'Refers to a person who was rejected or deleted'); });
+      if (d.seniorId === d.fresherId) add('red', 'Senior and fresher are the same person');
+      var ex = seniorLink(st, d.fresherId);
+      if (ex && ex.seniorId === d.seniorId) add('info', 'Already in the tree - approving adds this as another vouch');
+      else if (ex) add('red', fr + ' already has ' + nameOf(st, ex.seniorId) + ' as senior. Approving replaces that.');
+      if (isBelow(st, d.fresherId, d.seniorId)) add('red', 'Loop: ' + sn + ' is already below ' + fr + ' in the tree');
+      st.subs.forEach(function (o) {
+        if (o.id !== s.id && o.status === 'pending' && o.type === 'link' && o.data.fresherId === d.fresherId && o.data.seniorId !== d.seniorId)
+          add('amber', 'Another waiting submission says ' + fr + "'s senior is " + nameOf(st, o.data.seniorId));
+      });
+      var part = s.byId && (s.byId === d.seniorId || s.byId === d.fresherId);
+      add(part ? 'good' : 'info', part ? 'Sent by one of the pair - will show as Confirmed' : 'Sent by someone else - will show "Added by ' + s.by + '"');
+    }
+    if (s.type === 'confirm' || s.type === 'dispute') {
+      var l = link(st, d.linkId);
+      if (!l) add('red', 'That link is no longer in the tree');
+      else if (s.type === 'confirm' && s.byId !== l.seniorId && s.byId !== l.fresherId) add('amber', 'Not sent by the senior or fresher, so it will not mark it Confirmed');
+    }
+    if (s.type === 'profile' && !knownOrPending(d.personId)) add('red', 'That person is no longer in the tree');
+    if (s.type === 'profile' && d.photo) add('info', 'Includes a photo - check it before approving');
+    if (s.type === 'remove') add('amber', 'Approving wipes their photo, blurb, nickname and contact details. Their name stays in the tree.');
+    if (s.type === 'join') add('info', 'Membership: add to the register once their $30 (or $50) arrives');
+    return f;
+  }
+
+  /* ---------- admin actions ---------- */
+  function applyProfile(p, d) {
+    ['name', 'nickname', 'blurb', 'email', 'phone', 'photo', 'showContact', 'deceased', 'seniorState', 'freshersState'].forEach(function (k) {
+      if (d[k] !== undefined && !(k === 'name' && !d[k])) p[k] = d[k];
+    });
+  }
+  function approve(st, id, now) {
+    var s = sub(st, id);
+    if (!s || s.status !== 'pending') throw new Error('That item has already been dealt with');
+    var d = s.data, l, p;
+    switch (s.type) {
+      case 'person':
+        if (person(st, d.id)) throw new Error('Already added');
+        p = { id: d.id, createdBy: s.by, createdAt: now };
+        applyProfile(p, d); st.people.push(p); break;
+      case 'profile':
+        if (!person(st, d.personId) && pendingPerson(st, d.personId)) approve(st, pendingPerson(st, d.personId).id, now);
+        p = person(st, d.personId); if (!p) throw new Error('That person is no longer in the tree');
+        applyProfile(p, d); p.removed = false; break;
+      case 'link':
+        [d.seniorId, d.fresherId].forEach(function (pid) {
+          if (person(st, pid)) return;
+          var ps = pendingPerson(st, pid);
+          if (!ps) throw new Error('This link refers to a person who was rejected or deleted');
+          approve(st, ps.id, now); // approving the link approves the new person it brought with it
+        });
+        if (d.seniorId === d.fresherId) throw new Error('Senior and fresher are the same person');
+        if (isBelow(st, d.fresherId, d.seniorId)) throw new Error('That would make a loop in the tree');
+        var part = !!s.byId && (s.byId === d.seniorId || s.byId === d.fresherId);
+        l = seniorLink(st, d.fresherId);
+        if (l && l.seniorId === d.seniorId) {
+          if (part) l.confirmed = true;
+          if (!l.year && d.year) l.year = d.year;
+          if (!l.note && d.note) l.note = d.note;
+        } else {
+          if (l) st.links.splice(st.links.indexOf(l), 1);
+          st.links.push({ id: uid('l'), seniorId: d.seniorId, fresherId: d.fresherId, year: d.year, note: d.note, addedBy: s.by, confirmed: part, createdAt: now });
+        }
+        // A senior has been found / a fresher taken, so the "looking" notes no longer apply
+        person(st, d.fresherId).seniorState = '';
+        person(st, d.seniorId).freshersState = '';
+        break;
+      case 'confirm':
+        l = link(st, d.linkId); if (!l) throw new Error('That link is no longer in the tree');
+        if (s.byId === l.seniorId || s.byId === l.fresherId) l.confirmed = true;
+        break;
+      case 'dispute': // approving a dispute = agree it is wrong = take the link out
+        l = link(st, d.linkId); if (l) st.links.splice(st.links.indexOf(l), 1);
+        break;
+      case 'remove':
+        p = person(st, d.personId); if (!p) throw new Error('That person is no longer in the tree');
+        p.photo = ''; p.blurb = ''; p.nickname = ''; p.email = ''; p.phone = ''; p.showContact = false; p.removed = true;
+        break;
+      case 'join':
+        p = d.personId ? person(st, d.personId) : null;
+        if (!p) { p = { id: uid('p'), name: d.name, createdBy: s.by, createdAt: now }; st.people.push(p); }
+        if (d.email) p.email = d.email;
+        if (d.phone) p.phone = d.phone;
+        p.joinedAt = now;
+        break;
+    }
+    s.status = 'approved'; s.reviewedAt = now;
+  }
+  function reject(st, id, now) {
+    var s = sub(st, id);
+    if (!s || s.status !== 'pending') throw new Error('That item has already been dealt with');
+    s.status = 'rejected'; s.reviewedAt = now;
+  }
+  function adminAction(st, req, now) {
+    var p;
+    switch (req.action) {
+      case 'approve': approve(st, req.id, now); break;
+      case 'reject': reject(st, req.id, now); break;
+      case 'editPerson':
+        p = person(st, req.id); if (!p) throw new Error('Person not found');
+        var c = cleanProfile(Object.assign({}, req.fields, { photoConsent: true }), {});
+        if (req.fields && req.fields.photo === '') c.photo = '';
+        if (!c.name) delete c.name;
+        applyProfile(p, c); break;
+      case 'deletePerson':
+        p = person(st, req.id); if (!p) throw new Error('Person not found');
+        if (seniorLink(st, p.id) || fresherLinks(st, p.id).length) throw new Error('Take their links out of the tree first');
+        st.people.splice(st.people.indexOf(p), 1); break;
+      case 'deleteLink':
+        var l = link(st, req.id); if (!l) throw new Error('Link not found');
+        st.links.splice(st.links.indexOf(l), 1); break;
+      default: throw new Error('Unknown action');
+    }
+  }
+
+  /* ---------- what each kind of user gets to see ---------- */
+  function view(st, admin) {
+    var copy = JSON.parse(JSON.stringify(st));
+    if (admin) {
+      var reviewed = copy.subs.filter(function (s) { return s.status !== 'pending'; }).slice(-150);
+      copy.subs = copy.subs.filter(function (s) { return s.status === 'pending'; }).concat(reviewed);
+      copy.subs.forEach(function (s) { if (s.status === 'pending') s.flags = flags(st, s); });
+      return copy;
+    }
+    copy.people.forEach(function (p) {
+      if (!p.showContact) { delete p.email; delete p.phone; }
+      delete p.joinedAt;
+    });
+    delete copy.subs;
+    return copy;
+  }
+
+  return {
+    uid: uid, empty: empty, norm: norm, similar: similar, nicks: nicks, person: person, link: link, seniorLink: seniorLink,
+    fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, isBelow: isBelow, countBelow: countBelow,
+    clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
+    MAX_PHOTO: MAX_PHOTO
+  };
+})();
+if (typeof module !== 'undefined') module.exports = Core;
