@@ -802,6 +802,13 @@
   }
 
   /* ---------- Admin ---------- */
+  function sugText(d, sg) {
+    var v = sg.value;
+    if (sg.kind === 'tag') return '<b>' + esc(shortName(Core.person(d, v) || (Core.pendingPerson(d, v) || {}).data || { name: '?' })) + '</b> is in it';
+    if (sg.kind === 'year') return 'it was <b>' + esc(yearText(v)) + '</b>';
+    if (sg.kind === 'album') return 'it belongs in <b>' + esc(v) + '</b>';
+    return 'caption <b>"' + esc(v) + '"</b>';
+  }
   function describe(d, s) {
     var x = s.data, n = function (id) { return '<b>' + esc(Core.nameOf(d, id)) + '</b>'; };
     var l = x.linkId ? Core.link(d, x.linkId) : null;
@@ -840,6 +847,10 @@
         return '<b>Adds info to a photo</b> shared by ' + esc(gq.by || '?') + '<div class="ggrid"><div>' + thumbBox(gq, true) + '</div></div><div class="small">' +
           [(x.tags || []).length ? 'In it: ' + x.tags.map(function (id) { return esc(shortName(Core.person(d, id) || (Core.pendingPerson(d, id) || {}).data)); }).join(', ') + (x.others ? ' and others' : '') : (x.others ? 'And others not in the tree' : ''),
            x.year ? 'When: ' + esc(yearText(x.year)) : '', x.caption ? 'Caption: "' + esc(x.caption) + '"' : '', x.comment ? 'Comment: "' + esc(x.comment) + '"' : ''].filter(Boolean).join('<br>') + '</div>';
+      case 'suggest': case 'vote':
+        var gv = Core.photo(d, x.photoId) || {}, sv = s.type === 'vote' ? ((gv.suggestions || []).filter(function (q) { return q.id === x.sugId; })[0]) : x;
+        return (s.type === 'vote' ? (x.yes ? 'Seconds: ' : 'Says this is not right: ') : 'Suggests: ') + (sv ? sugText(d, sv) : 'a suggestion that has since been settled') +
+          '<div class="ggrid"><div>' + thumbBox(gv, true) + '</div></div>';
       case 'copyreq': case 'takedown':
         var gp = Core.photo(d, x.photoId) || {};
         return (s.type === 'copyreq' ? 'Asks for a <b>better copy</b> of a photo shared by ' : 'Asks to <b>remove</b> a photo shared by ') + esc(gp.by || '?') +
@@ -1016,19 +1027,22 @@
   /* Gallery: newest first, filter by decade and album, search by name or nickname */
   function galleryPage(v, r) {
     var all = photos(), who = r.q.who ? P(r.q.who) : null;
+    var nSec = all.filter(function (g) { return (g.suggestions || []).length; }).length;
     v.innerHTML = '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">📤 Share photos</a></div>' +
       '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' +
       '<input id="gq" type="search" placeholder="Search a name or nickname" value="' + esc(who ? shortName(who) : '') + '">' +
       '<div class="row" style="margin:8px 0"><select id="gdec"><option value="">Any decade</option>' + DECADES.map(function (d) { return '<option' + (r.q.decade === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
       '<select id="galb"><option value="">Any album</option>' + Core.ALBUMS.map(function (a) { return '<option' + (r.q.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select></div>' +
+      (nSec ? '<label class="check"><input type="checkbox" id="gsec"' + (r.q.second ? ' checked' : '') + '> Needs a second opinion (' + nSec + ')</label>' : '') +
       '<div id="gcount" class="small muted"></div><div class="ggrid big" id="ggrid"></div>';
     var whoId = who ? who.id : '';
     function draw() {
-      var q = $('#gq').value.trim(), dec = $('#gdec').value, alb = $('#galb').value, ids = null;
+      var q = $('#gq').value.trim(), dec = $('#gdec').value, alb = $('#galb').value, ids = null, sec = $('#gsec') && $('#gsec').checked;
       if (q && !(who && q === shortName(who))) { whoId = ''; ids = st().people.filter(function (p) { return matches(p, q); }).map(function (p) { return p.id; }); }
       var list = all.filter(function (g) {
         if (dec && Core.decadeOf(g.year) !== dec) return false;
         if (alb && g.album !== alb) return false;
+        if (sec && !(g.suggestions || []).length) return false;
         if (whoId && (g.tags || []).indexOf(whoId) < 0) return false;
         if (ids && !(g.tags || []).some(function (t) { return ids.indexOf(t) >= 0; }) && Core.norm(g.caption + ' ' + g.story).indexOf(Core.norm(q)) < 0) return false;
         return true;
@@ -1039,7 +1053,7 @@
         '<p class="empty">' + (all.length ? 'Nothing matches that.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
       loadFiles($('#ggrid'));
     }
-    $('#gq').oninput = draw; $('#gdec').onchange = draw; $('#galb').onchange = draw; draw();
+    $('#gq').oninput = draw; $('#gdec').onchange = draw; $('#galb').onchange = draw; if ($('#gsec')) $('#gsec').onchange = draw; draw();
   }
 
   /* One photo, large, with who's in it and the buttons */
@@ -1066,6 +1080,7 @@
       (g.comments && g.comments.length ? '<div class="gcomments">' + g.comments.map(function (c) {
         return '<p><b>' + esc(c.by) + ':</b> ' + esc(c.text).replace(/\n/g, '<br>') + '</p>';
       }).join('') + '</div>' : '') +
+      sugBlock(g) +
       '<button class="btn" id="ginfo" style="width:100%;margin:8px 0">🏷 Tag someone / add info</button>' +
       '<div class="row">' +
       (g.kind === 'photo' ? '<button class="btn" id="gsave">Save to my phone</button>' : '') +
@@ -1090,6 +1105,15 @@
     };
     if ($('#gcopy')) $('#gcopy').onclick = function () { askAbout(g, 'copyreq'); };
     $('#ginfo').onclick = function () { addInfo(g); };
+    $$('[data-vote]', v).forEach(function (b) {
+      b.onclick = function () {
+        if (!S.me) return toast('Pick who you are first (Home page)');
+        var yes = b.dataset.vote === 'yes', sid = b.dataset.sug;
+        sendSubs([{ type: 'vote', by: S.me.name, byId: S.me.id, data: { photoId: g.id, sugId: sid, yes: yes } }], function () {
+          toast(yes ? 'Thanks. Seconded.' : 'Thanks. Noted.', 3000); render();
+        });
+      };
+    });
     // Swipe left/right (phone) or the arrows / arrow keys (computer) to go through the photos.
     // replace() so the Back button goes straight back to the archive, not through every photo.
     function go(id) { if (id) { location.replace('#/photo/' + id); window.scrollTo(0, 0); } }
@@ -1113,6 +1137,20 @@
       if (await adminCall({ action: 'removePhoto', id: g.id })) { toast('Removed'); location.hash = '#/gallery'; }
     };
   }
+  /* Suggestions waiting for a second member. The person who suggested it can take it back. */
+  function sugBlock(g) {
+    var list = g.suggestions || []; if (!list.length) return '';
+    var meId = S.me && S.me.id;
+    return '<div class="gsug"><h3>Waiting for a second</h3><p class="small muted">Someone thinks this is right. If you know, say so. Once another member agrees, it sticks.</p>' +
+      list.map(function (sg) {
+        var mine = meId && sg.byId === meId, voted = meId && sg.yes.indexOf(meId) >= 0 && !mine, said = meId && sg.no.indexOf(meId) >= 0;
+        return '<div class="gsug-item"><div>' + sugText(st(), sg) + '<div class="small muted">Suggested by ' + esc(sg.by) +
+          (sg.yes.length > 1 ? ' · ' + (sg.yes.length - 1) + ' agree' : '') + (sg.no.length ? ' · ' + sg.no.length + ' not sure' : '') + '</div></div>' +
+          '<div class="row">' + (mine ? '<span class="small muted">Waiting for someone to second it</span><button class="btn sm ghost" data-vote="no" data-sug="' + sg.id + '">Take it back</button>' :
+            voted ? '<span class="small muted">You agreed</span>' : said ? '<span class="small muted">You said not right</span>' :
+            '<button class="btn sm" data-vote="yes" data-sug="' + sg.id + '">✓ Yes, that\'s right</button><button class="btn sm ghost" data-vote="no" data-sug="' + sg.id + '">✗ Not right</button>') + '</div></div>';
+      }).join('') + '</div>';
+  }
   function askAbout(g, type) {
     var copy = type === 'copyreq';
     var box = modal('<h2>' + (copy ? 'Ask for a better copy' : 'Ask to remove this') + '</h2>' +
@@ -1132,37 +1170,48 @@
     };
   }
 
-  /* Anyone looking at a photo can say who is in it, when it was, add a caption or a memory.
-     Tagging yourself goes straight in; the rest goes to the committee. */
+  /* Anyone looking at a photo can say who is in it, when it was, the album, a caption or a memory.
+     Members already in the tree: tags, year, album and caption go up as suggestions that another member
+     seconds; tagging yourself and comments go straight in. New people still go to the committee. */
   function addInfo(g) {
     var box = modal('<h2>Tag someone / add info</h2>' +
-      '<p class="small">Tag people already in the tree. Tagging yourself shows straight away; everything else goes to the committee first.</p>' +
+      '<p class="small">What you add shows as a suggestion. Once another member agrees, it sticks. Tagging yourself and comments show straight away. Someone new to the tree goes to the committee first.</p>' +
       whoBlock() + '<label>Who\'s in it?</label>' + tagsHtml() +
-      (g.year && /^\d{4}$/.test(g.year) ? '' : '<label>When was it? ' + (g.year ? '(now says ' + esc(yearText(g.year)) + ')' : '') + '</label>' + yearPickers(g.year)) +
+      '<label>When was it? ' + (g.year ? '(now says ' + esc(yearText(g.year)) + ')' : '') + '</label>' + yearPickers('') +
+      '<label for="ialb">Album ' + (g.album ? '(now: ' + esc(g.album) + ')' : '') + '</label><select id="ialb"><option value="">' + (g.album ? 'Leave as is' : 'Not sure') + '</option>' +
+      Core.ALBUMS.filter(function (a) { return a !== g.album; }).map(function (a) { return '<option>' + esc(a) + '</option>'; }).join('') + '</select>' +
       '<label for="icap">' + (g.caption ? 'A better caption? (now: "' + esc(g.caption) + '")' : 'Caption (optional)') + '</label><input type="text" id="icap" maxlength="200">' +
       '<label for="icmt">Comment or memory (optional)</label><textarea id="icmt" maxlength="600" placeholder="e.g. This was the night Blommy lost his shoe"></textarea>' +
       '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>');
     var who = wirePicker($('.picker[data-key="who"]', box) || $('.picker', box), S.me);
     var tg = wireTags($('.tagbox', box), [], false);
-    var yr = $('.y-dec', box) ? wireYear(box, g.year) : function () { return ''; };
+    var yr = wireYear(box, '');
     $('#cancel').onclick = closeModal;
     $('#ok').onclick = function () {
       var me = who.get(); if (!me) return toast('Pick who you are first');
-      var t = tg.get(), y = yr(), cap = $('#icap').value.trim(), cmt = $('#icmt').value.trim();
+      var t = tg.get(), y = yr(), alb = $('#ialb').value, cap = $('#icap').value.trim(), cmt = $('#icmt').value.trim();
       t.tags = t.tags.filter(function (id) { return (g.tags || []).indexOf(id) < 0; });
       if (y === g.year) y = '';
-      if (!t.tags.length && !t.others && !y && !cap && !cmt) return toast('Add a name, the year, a caption or a comment first');
-      var extra = [], byId = resolveMe(me, extra);
-      var selfOnly = t.tags.length === 1 && t.tags[0] === byId && !y && !cap && !cmt && !t.others;
-      extra = extra.concat(newTagPeople([t.tags], me.name, byId));
-      sendSubs(extra.concat([{ type: 'photoinfo', by: me.name, byId: byId, data: { photoId: g.id, tags: t.tags, others: t.others, year: y, caption: cap, comment: cmt } }]), function () {
-        toast(selfOnly ? 'You\'re tagged. Thanks!' : 'Sent to the committee. It shows once they approve it. Thanks!', 5000);
+      if (cap === g.caption) cap = '';
+      if (!t.tags.length && !t.others && !y && !alb && !cap && !cmt) return toast('Add a name, the year, the album, a caption or a comment first');
+      var extra = [], byId = resolveMe(me, extra), d = st();
+      var isNew = function (id) { return !Core.person(d, id); }; // someone new to the tree (or just added on this phone)
+      var newTags = t.tags.filter(isNew), oldTags = t.tags.filter(function (id) { return !isNew(id); });
+      extra = extra.concat(newTagPeople([newTags], me.name, byId));
+      var out = [], sug = function (kind, value) { out.push({ type: 'suggest', by: me.name, byId: byId, data: { photoId: g.id, kind: kind, value: value } }); };
+      oldTags.forEach(function (id) { sug('tag', id); });
+      if (y) sug('year', y); if (alb) sug('album', alb); if (cap) sug('caption', cap);
+      if (newTags.length || t.others || cmt) out.push({ type: 'photoinfo', by: me.name, byId: byId, data: { photoId: g.id, tags: newTags, others: t.others, comment: cmt } });
+      var selfOnly = oldTags.length === 1 && oldTags[0] === byId && out.length === 1;
+      var toCommittee = newTags.length || t.others || !Core.person(d, byId);
+      sendSubs(extra.concat(out), function () {
+        toast(selfOnly ? 'You\'re tagged. Thanks!' : toCommittee ? 'Thanks! Anyone new goes to the committee first; the rest shows as a suggestion.' :
+          'Thanks! It shows as a suggestion until another member agrees.', 5000);
         render();
       });
       closeModal();
     };
   }
-
   /* People tags: a name picker from the tree, plus "and others we don't know" */
   function tagsHtml() {
     return '<div class="tagbox"><div class="tag-chips"></div>' + pickerHtml('tag', "Who's in this? Type a name") +

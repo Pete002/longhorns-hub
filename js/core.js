@@ -6,7 +6,7 @@
      link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
      sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
 var Core = (function () {
-  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo'];
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
   var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
@@ -122,6 +122,16 @@ var Core = (function () {
         c.juniorsOk = true; break;
       case 'untag': c.photoId = cleanId(d.photoId, 'g'); c.personId = cleanId(d.personId, 'p'); break;
       case 'copyreq': case 'takedown': c.photoId = cleanId(d.photoId, 'g'); c.comment = str(d.comment, 300); break;
+      case 'suggest': // "I think that's Joe Blogs / 1984 / Tathra / ..." - sticks once another member seconds it
+        c.photoId = cleanId(d.photoId, 'g'); c.kind = SUG_KINDS.indexOf(d.kind) >= 0 ? d.kind : '';
+        if (!c.kind) throw new Error('Unknown kind of suggestion');
+        if (c.kind === 'tag') c.value = cleanId(d.value, 'p');
+        else if (c.kind === 'year') c.value = cleanPhotoMeta({ year: d.value }).year;
+        else if (c.kind === 'album') { c.value = str(d.value, 40); if (ALBUMS.indexOf(c.value) < 0) throw new Error('Pick an album from the list'); }
+        else { c.value = str(d.value, 200); if (!c.value) throw new Error('Type the caption first'); }
+        break;
+      case 'vote': // "Yes, that's right" / "No, that's not right" on someone's suggestion
+        c.photoId = cleanId(d.photoId, 'g'); c.sugId = cleanId(d.sugId, 'x'); c.yes = d.yes === true; break;
       case 'photoinfo': // someone viewing a photo adds people, a caption, the year or a memory
         c.photoId = cleanId(d.photoId, 'g');
         cleanPhotoMeta({ tags: d.tags || [], year: d.year || undefined, caption: d.caption || undefined }, c);
@@ -183,6 +193,43 @@ var Core = (function () {
   function newInTags(st, ids) {
     return (ids || []).filter(function (id) { return !person(st, id) && pendingPerson(st, id); }).map(function (id) { return pendingPerson(st, id).data.name; });
   }
+  /* ---------- suggest and second ----------
+     photo.suggestions: [{ id, kind: tag|year|album|caption, value, by, byId, at, yes: [personId], no: [personId] }]
+     The person suggesting counts as the first yes. It sticks when yes is 2 ahead of no (one other member
+     seconds it). It comes off when no catches up with yes ("that's not him"). Tagging yourself sticks at once. */
+  var SUG_KINDS = ['tag', 'year', 'album', 'caption'];
+  function current(ph, kind, value) {
+    if (kind === 'tag') return (ph.tags || []).indexOf(value) >= 0;
+    return String(ph[kind] || '') === String(value);
+  }
+  function suggest(st, ph, s, now) {
+    var d = s.data;
+    if (current(ph, d.kind, d.value)) return; // already says that
+    if (d.kind === 'tag' && d.value === s.byId) { (ph.tags = ph.tags || []).push(d.value); return; } // tagging yourself
+    ph.suggestions = ph.suggestions || [];
+    var sg = ph.suggestions.filter(function (x) { return x.kind === d.kind && String(x.value) === String(d.value); })[0];
+    if (!sg) { sg = { id: uid('x'), kind: d.kind, value: d.value, by: s.by, byId: s.byId, at: now, yes: [], no: [] }; ph.suggestions.push(sg); }
+    castVote(sg, s.byId, true); settle(st, ph, sg, now);
+  }
+  function castVote(sg, who, yes) {
+    sg.yes = (sg.yes || []).filter(function (x) { return x !== who; }); sg.no = (sg.no || []).filter(function (x) { return x !== who; });
+    (yes ? sg.yes : sg.no).push(who);
+  }
+  function settle(st, ph, sg, now) {
+    var drop = function () { ph.suggestions = (ph.suggestions || []).filter(function (x) { return x !== sg; }); };
+    if (sg.yes.length - sg.no.length >= 2) {
+      if (sg.kind === 'tag') { if ((ph.tags || []).indexOf(sg.value) < 0) (ph.tags = ph.tags || []).push(sg.value); }
+      else {
+        ph[sg.kind] = sg.value;
+        // the other ideas for the same thing (another year, another caption) are settled too
+        ph.suggestions = ph.suggestions.filter(function (x) { return x === sg || x.kind !== sg.kind; });
+      }
+      (ph.confirmed = ph.confirmed || []).push({ kind: sg.kind, value: sg.value, by: sg.by, yes: sg.yes.slice(), at: now });
+      if (ph.confirmed.length > 30) ph.confirmed = ph.confirmed.slice(-30);
+      drop();
+    } else if (sg.no.length >= sg.yes.length) drop();
+  }
+
   function batchPhotos(st, d) { return (st.photos || []).filter(function (p) { return d.ids.indexOf(p.id) >= 0; }); }
 
   function addSubs(st, list, now) {
@@ -206,7 +253,7 @@ var Core = (function () {
         s.data.ids = got.map(function (p) { return p.id; });
         got.forEach(function (p) { if (p.status === 'sending') p.status = 'pending'; });
       }
-      if (['untag', 'copyreq', 'takedown', 'photoinfo'].indexOf(s.type) >= 0 && !photo(st, s.data.photoId)) throw new Error('That photo is no longer there');
+      if (['untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote'].indexOf(s.type) >= 0 && !photo(st, s.data.photoId)) throw new Error('That photo is no longer there');
       s.id = uid('s'); s.status = 'pending'; s.createdAt = now; st.subs.push(s); ids.push(s.id);
     });
     return ids;
@@ -271,7 +318,9 @@ var Core = (function () {
     }
     if (s.type === 'copyreq') add('info', 'Ask the person who shared it for the original, then tap Done');
     if (s.type === 'takedown') add('amber', 'Agreeing takes it out of the app. The file moves to the Removed folder in Drive.');
-    if (['untag', 'copyreq', 'takedown', 'photoinfo'].indexOf(s.type) >= 0 && !photo(st, d.photoId)) add('red', 'That photo is no longer there');
+    if (['untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote'].indexOf(s.type) >= 0 && !photo(st, d.photoId)) add('red', 'That photo is no longer there');
+    if ((s.type === 'suggest' || s.type === 'vote') && !person(st, s.byId)) add('info', 'From someone new to the tree, so it waits for you. Members in the tree go straight in.');
+    if (s.type === 'suggest' && d.kind === 'tag') { lookalikes([d.value]); var ns = newInTags(st, [d.value]); if (ns.length) add('info', 'Tags someone new to the tree: ' + ns.join(', ') + ' (approve them separately)'); }
     if (s.type === 'photoinfo') {
       var gi = photo(st, d.photoId) || {};
       (d.tags || []).forEach(function (id) { if (!person(st, id) && !pendingPerson(st, id)) add('red', 'Tags a person who is no longer in the tree'); });
@@ -355,6 +404,14 @@ var Core = (function () {
         ph = photo(st, d.photoId); if (ph) ph.tags = (ph.tags || []).filter(function (x) { return x !== d.personId; });
         break;
       case 'copyreq': break; // the committee asks the person who shared it
+      case 'suggest':
+        ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
+        suggest(st, ph, s, now); break;
+      case 'vote':
+        ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
+        var sg = (ph.suggestions || []).filter(function (x) { return x.id === d.sugId; })[0];
+        if (sg) { castVote(sg, s.byId, d.yes); settle(st, ph, sg, now); } // already settled: nothing to do
+        break;
       case 'photoinfo':
         ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
         (d.tags || []).forEach(function (id) { if (tagReady(st, id, now) && (ph.tags || []).indexOf(id) < 0) (ph.tags = ph.tags || []).push(id); });
@@ -392,8 +449,11 @@ var Core = (function () {
       if (s.type === 'person') safe = d.id === s.byId && !d.photo && !hasLevel(st, s, 'amber') && !hasLevel(st, s, 'red');
       else if (s.type === 'profile') safe = d.personId === s.byId && !d.photo && !!person(st, d.personId);
       else if (s.type === 'confirm') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
-      else if (s.type === 'photoinfo') // just tagging yourself in it
-        safe = !!photo(st, d.photoId) && (d.tags || []).length === 1 && d.tags[0] === s.byId && !d.year && !d.caption && !d.comment && !d.others;
+      else if (s.type === 'photoinfo') // tagging yourself, or a comment, from a member in the tree
+        safe = !!photo(st, d.photoId) && !!person(st, s.byId) && !d.year && !d.caption && !d.others &&
+          ((d.tags || []).length === 0 ? !!d.comment : (d.tags.length === 1 && d.tags[0] === s.byId && !d.comment));
+      else if (s.type === 'suggest' || s.type === 'vote') // members check each other; the committee only sees ones from new people
+        safe = !!photo(st, d.photoId) && !!person(st, s.byId);
       else if (s.type === 'untag') { var g = photo(st, d.photoId); safe = !!g && s.byId === d.personId && (g.tags || []).indexOf(d.personId) >= 0; }
       if (!safe) return;
       try { approve(st, id, now); s.auto = true; done.push(id); } catch (e) { /* leave it for the committee */ }
@@ -470,7 +530,7 @@ var Core = (function () {
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, pendingPerson: pendingPerson, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
     autoApprove: autoApprove, approveAll: approveAll,
-    photo: photo, decadeOf: decadeOf, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,
+    photo: photo, decadeOf: decadeOf, SUG_KINDS: SUG_KINDS, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,
     MAX_PHOTO: MAX_PHOTO
   };
 })();
