@@ -874,8 +874,11 @@
   }
   function adminQueue(t, d, pending) {
     var done = d.subs.filter(function (s) { return s.status !== 'pending'; }).slice(-15).reverse();
-    var easy = pending.filter(function (s) { return !(s.flags || []).some(function (f) { return f.level === 'red'; }); }).length;
-    t.innerHTML = (easy > 1 ? '<button class="btn block good" id="approveall">✔ Approve all ' + easy + (easy < pending.length ? ' without a red warning' : '') + '</button>' : '') +
+    // Removal requests and "better copy" requests need a person to look, so Approve all leaves them (same rule as the server)
+    var oneByOne = pending.filter(function (s) { return s.type === 'takedown' || s.type === 'copyreq'; }).length;
+    var easy = pending.filter(function (s) { return s.type !== 'takedown' && s.type !== 'copyreq' && !(s.flags || []).some(function (f) { return f.level === 'red'; }); }).length;
+    t.innerHTML = (easy > 1 ? '<button class="btn block good" id="approveall">✔ Approve all ' + easy + (easy < pending.length - oneByOne ? ' without a red warning' : '') + '</button>' : '') +
+      (oneByOne ? '<p class="small muted">' + oneByOne + ' removal / better-copy request' + (oneByOne > 1 ? 's' : '') + ' must be done one at a time' + (easy > 1 ? ' (Approve all leaves them)' : '') + ': tap "Agree: take it out" or "Done" on each.</p>' : '') +
       (pending.length ? pending.map(function (s) {
       var isDispute = s.type === 'dispute';
       var isDispute = isDispute || s.type === 'takedown';
