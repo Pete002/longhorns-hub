@@ -217,8 +217,8 @@
   };
 
   /* The Juniors board, set out like the real whiteboard in the clubhouse:
-     Vikings header, four ruled columns (Bronze / Silver / Gold / Other), plaques for engraved names,
-     marker-pen names for the rest. The current year is the full board (with empty lines to fill);
+     Vikings header, four ruled columns (Bronze / Silver / Gold / Other),
+     every name on an engraved-style plaque. The current year is the full board (with empty lines to fill);
      earlier boards sit underneath, smaller and only as long as their names, so nobody drops off. */
   function boardYears() {
     var cur = CONFIG.juniorsBoard.current, ys = [cur];
@@ -237,7 +237,7 @@
     for (var i = 0; i < rows; i++) {
       cells += '<tr>' + cols.map(function (c) {
         var d = c[i];
-        return '<td>' + (d ? (d.plaque ? '<span class="vb-plaque">' + esc(d.name) + '</span>' : '<span class="vb-pen">' + esc(d.name) + '</span>') : '') + '</td>';
+        return '<td>' + (d ? '<span class="vb-plaque">' + esc(d.name) + '</span>' : '') + '</td>'; // every name as an engraved plaque, easy to read
       }).join('') + '</tr>';
     }
     var grid = '<table class="vb-grid"><thead><tr>' + b.columns.map(function (c) { return '<th>' + esc(c[1]) + '</th>'; }).join('') +
