@@ -477,7 +477,12 @@
   /* ---------- Add to the tree ---------- */
   function addPage(v, r) {
     var aboutPerson = r.q.about ? P(r.q.about) : null;
-    v.innerHTML = '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. The committee checks everything before it goes in the tree.</p>' +
+    // Opened from someone's page: a short "Fix details" screen with what we already have filled in
+    var fix = !!aboutPerson, fixSelf = fix && S.me && S.me.id === aboutPerson.id;
+    v.innerHTML = (fix
+      ? '<h1>Fix details: ' + esc(shortName(aboutPerson)) + '</h1><p class="muted">Change what needs changing and tap Send. ' +
+        (fixSelf ? 'Changes to your own details go straight in.' : 'The committee checks it before it shows.') + '</p>'
+      : '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. The committee checks everything before it goes in the tree.</p>') +
       '<fieldset><legend>You</legend><label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname') +
       '<p class="small muted">So we can show who added what, for example "Added by Walshy".</p></fieldset>' +
       '<fieldset><legend>Who is this about?</legend>' +
@@ -509,9 +514,20 @@
       'They are <b>not shown in the app</b> unless you tick the box below.</div>' +
       '<label class="check"><input id="f-show" type="checkbox"> Show my email and phone to other members</label></div>' +
       '</fieldset>' +
-      '<button class="btn block" id="send">Send to the committee</button>';
+      '<button class="btn block" id="send">' + (fix ? 'Send' : 'Send to the committee') + '</button>';
 
     var photo = '';
+    if (fix) {
+      // Only the profile part is needed; seniors and freshers have their own buttons on the person's page
+      ['#lg-senior', '#lg-freshers'].forEach(function (s) { $(s, v).parentNode.hidden = true; });
+      $('input[name=about]', v).closest('fieldset').hidden = true;
+      $('#s-state').value = 'skip'; $('#fr-state').value = 'skip';
+      $('#f-nick').value = aboutPerson.nickname || '';
+      $('#f-blurb').value = aboutPerson.blurb || '';
+      $('#f-deceased').checked = !!aboutPerson.deceased;
+      $$('legend', v).forEach(function (l) { if (l.textContent === 'Profile (optional)') l.textContent = 'Details'; });
+      if (aboutPerson.photo) $('#f-prev').innerHTML = '<img class="thumb" src="' + esc(aboutPerson.photo) + '" alt=""><div class="small muted">Current photo. Pick a new one to replace it.</div>';
+    }
     var who = wirePicker($('[data-key=who]', v), S.me, null, formNewPeople);
     var about = wirePicker($('[data-key=about]', v), aboutPerson ? { id: aboutPerson.id, name: aboutPerson.name } : null, null, formNewPeople);
     var senior = wirePicker($('[data-key=senior]', v), null, null, formNewPeople);
@@ -538,6 +554,7 @@
       $('#lg-freshers').textContent = other ? 'Their freshers' : 'My freshers';
     }
     $$('input[name=about]', v).forEach(function (x) { x.onchange = aboutMode; });
+    if (fixSelf) $('input[name=about][value=me]', v).checked = true; // fixing your own page: your contact boxes show too
     aboutMode();
     $('#s-state').onchange = function () { var known = !$('#s-state').value; $('#senior-pick').hidden = !known; if (!known) senior.set(null); };
     $('#fr-state').onchange = function () { $('#fresher-pick').hidden = !!$('#fr-state').value; };
@@ -571,10 +588,16 @@
       }
       var prof = {};
       var nk = $('#f-nick').value.trim(), bl = $('#f-blurb').value.trim();
-      if (nk) prof.nickname = nk;
-      if (bl) prof.blurb = bl;
+      if (fix) { // send only what changed (clearing a box counts as a change)
+        if (nk !== (aboutPerson.nickname || '')) prof.nickname = nk;
+        if (bl !== (aboutPerson.blurb || '')) prof.blurb = bl;
+        if (other && $('#f-deceased').checked !== !!aboutPerson.deceased) prof.deceased = $('#f-deceased').checked;
+      } else {
+        if (nk) prof.nickname = nk;
+        if (bl) prof.blurb = bl;
+        if (other && $('#f-deceased').checked) prof.deceased = true;
+      }
       if (photo) { prof.photo = photo; prof.photoConsent = true; }
-      if (other && $('#f-deceased').checked) prof.deceased = true;
       var ss = $('#s-state').value, fs = $('#fr-state').value;
       if (ss === 'looking' || ss === 'unknown') prof.seniorState = ss;
       if (fs === 'none' || fs === 'open') prof.freshersState = fs;
@@ -588,6 +611,7 @@
       var hasProf = Object.keys(prof).length > 0;
       var sp = senior.get();
       if (noFreshers) fresherPicks.forEach(function (f) { f.pick.set(null); });
+      if (fix && !hasProf) return toast('Nothing has changed yet');
       if (!sp && !fresherPicks.some(function (f) { return f.pick.get(); }) && !hasProf)
         return toast('Add a senior, a fresher or some profile details first');
       ensure(me);
@@ -608,7 +632,8 @@
       var n = real.length;
       sendSubs(real, function () {
         v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
-          '<p>' + n + ' item' + (n > 1 ? 's' : '') + ' sent to the committee. They show in the tree once approved.</p>' +
+          (fix ? '<p>Sent. ' + (fixSelf ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
+            : '<p>' + n + ' item' + (n > 1 ? 's' : '') + ' sent to the committee. They show in the tree once approved.</p>') +
           '<a class="btn block" href="#/add">Add more</a><a class="btn block ghost" href="#/tree">See the tree</a></div>';
       });
     };
