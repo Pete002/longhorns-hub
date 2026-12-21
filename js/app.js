@@ -64,7 +64,7 @@
 
   /* ---------- status chip ---------- */
   function updateChip() {
-    var c = $('#chip'), n = Api.outbox().reduce(function (t, o) { return t + o.subs.length; }, 0);
+    var c = $('#chip'), n = Api.outbox().reduce(function (t, o) { return t + o.subs.length; }, 0) + Api.photosWaiting();
     var on = navigator.onLine;
     c.className = 'chip' + (on ? '' : ' off');
     c.textContent = (on ? 'Online' : 'No signal') + (n ? ' · ' + n + ' waiting to send' : '');
@@ -79,7 +79,8 @@
     } catch (e) { if (!quiet) toast('No signal - showing the last copy saved on this device'); }
   }
   async function flush() {
-    if (!Api.outbox().length) return;
+    await Api.countPhotos();
+    if (!Api.outbox().length && !Api.photosWaiting()) return;
     var r = await Api.flush(S.pin);
     updateChip();
     if (r.data) { S.data = r.data; store.set('lh-cache', S.data); S.admin = null; }
@@ -115,9 +116,9 @@
     if (!S.pin) { $('#tabs').hidden = true; return pinScreen(v); }
     $('#tabs').hidden = false;
     var r = route();
-    var tab = { home: 'home', p: 'tree', tree: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more' }[r.page] || 'home';
+    var tab = { home: 'home', p: 'tree', tree: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more', gallery: 'home', photo: 'home', upload: 'home' }[r.page] || 'home';
     $$('#tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === tab); });
-    var pages = { home: homePage, tree: treePage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage };
+    var pages = { home: homePage, tree: treePage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage, gallery: galleryPage, photo: photoPage, upload: uploadPage };
     (pages[r.page] || homePage)(v, r);
     window.scrollTo(0, 0);
   }
@@ -158,7 +159,7 @@
       tile('#/add', '➕', 'Add to the tree', 'You, your senior, your freshers') +
       tile('#/join', '🤘', 'Join the Longhorns', '$30 for the year') +
       tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
-      tile('', '📸', 'Got old photos?', 'The 70th archive', SOON.archive) +
+      tile('#/gallery', '📸', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
       tile('', '🏛️', 'Valhalla', 'Club archive and kiosk', SOON.valhalla) +
       '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals' + (S.adminPin && d.pending ? ' (' + d.pending + ' waiting)' : '') + '</a>' +
       (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
@@ -206,6 +207,7 @@
         committeeBanner(box);
       };
     }
+    loadFiles(box); wireFixPhotos(box);
     $$('[data-capprove]', box).forEach(function (b) { act(b, 'approve', 'Approved'); });
     $$('[data-creject]', box).forEach(function (b) { act(b, 'reject', 'Done'); });
   }
@@ -346,7 +348,7 @@
       (p.nickname ? '<div class="muted">' + nickList(p) + '</div>' : '') + memBadge(p) +
       '<div class="small muted" style="margin-top:4px">' + (sl ? '1 senior' : 'Senior not known yet') + ' · ' + fl.length + ' fresher' + (fl.length === 1 ? '' : 's') +
       ' · ' + Core.countBelow(d, p.id) + ' in their line</div></div></div>' +
-      (p.blurb ? '<p style="margin-top:12px">' + esc(p.blurb) + '</p>' : '') + contact + '</div>' +
+      (p.blurb ? '<p style="margin-top:12px">' + esc(p.blurb) + '</p>' : '') + contact + '</div>' + photoStrip(p) +
       '<div class="card"><h2 style="margin-top:0">Senior</h2>' + (sl ? relRow(sl, sl.seniorId, 'Senior') : '<p>' + seniorStateText(p) + '</p>') +
       '<a class="btn sm ghost" href="#/add?about=' + p.id + '">' + (sl ? 'Fix their senior' : 'Add their senior') + '</a></div>' +
       '<div class="card"><h2 style="margin-top:0">Freshers</h2>' + (fl.length ? fl.map(function (l) { return relRow(l, l.fresherId, 'Fresher'); }).join('') : '<p>' + freshersStateText(p) + '</p>') +
@@ -357,7 +359,7 @@
       '<div class="row"><a class="btn ghost" href="#/add?about=' + p.id + '">Add or fix details</a>' +
       '<button class="btn danger" id="remove">Remove my details</button></div>' +
       (S.adminPin ? '<p><button class="btn sm ghost" id="admin-edit">Admin: edit this person</button></p>' : '');
-    wireToggles(v);
+    wireToggles(v); loadFiles(v);
     $$('[data-confirm]', v).forEach(function (b) { b.onclick = function () { confirmLink(b.dataset.confirm); }; });
     $$('[data-dispute]', v).forEach(function (b) { b.onclick = function () { disputeLink(b.dataset.dispute); }; });
     $('#remove').onclick = function () { removeMe(p); };
@@ -739,7 +741,7 @@
           (d.board ? juniorsBoard() + '<h3>How to donate</h3>' : '') +
           (d.bank ? bankBox(d.bank, d.reference) : '<p class="note">' + esc(d.todo) + '</p>') + '</div>';
       }).join('') +
-      tile('', '📸', 'Share old photos and stories', 'The 70th archive', SOON.archive);
+      tile('#/upload', '📸', 'Share old photos and stories', 'The 70th archive');
     wireCopy(v); wireSoon(v); wireBoard(v);
   }
   function joinPage(v) {
@@ -775,7 +777,7 @@
     v.innerHTML = '<h1>More</h1>' +
       '<div class="card"><h2 style="margin-top:0">Who you are</h2><p>' + (S.me ? 'Set as <b>' + esc(S.me.name) + '</b>' : 'Not set yet') + '</p>' +
       (S.me ? '<button class="btn sm ghost" id="forget">Not you? Clear this</button>' : '') + '</div>' +
-      '<div class="card"><h2 style="margin-top:0">Coming next</h2><p>📸 <b>The 70th archive</b>: upload old photos, stories, clippings and files, tagged with the people in them.</p>' +
+      '<div class="card"><h2 style="margin-top:0">Coming next</h2>' +
       '<p>🏛️ <b>Valhalla kiosk</b>: the archive and tree on the clubhouse PC, with a photo slideshow when nobody is using it.</p></div>' +
       '<div class="card"><h2 style="margin-top:0">Privacy</h2><p class="small">Contact details are kept for the Longhorns register and are only shown to members if the person ticks "show my details". ' +
       'Everything sent in is checked by the committee before it appears. Anyone can ask to have their details removed from their page.</p></div>' +
@@ -820,6 +822,19 @@
       case 'dispute': return 'Says this is wrong: ' + lt + '<div class="small">"' + esc(x.comment) + '"</div>';
       case 'remove': return 'Asks to remove the details of ' + n(x.personId) + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
       case 'join': return 'Membership: <b>' + esc(x.name) + '</b><div class="small">' + [x.email, x.phone, x.comment].filter(Boolean).map(esc).join('<br>') + '</div>';
+      case 'photos':
+        var gs = (d.photos || []).filter(function (g) { return x.ids.indexOf(g.id) >= 0; }), g0 = gs[0] || {};
+        return '<b>' + gs.length + ' for the archive</b>' + (g0.year ? ' · ' + esc(g0.year) : '') + (g0.album ? ' · ' + esc(g0.album) : '') +
+          (g0.story ? '<div class="small">' + esc(g0.story) + '</div>' : '') +
+          '<div class="ggrid">' + gs.map(function (g) {
+            return '<div>' + thumbBox(g, true) + '<div class="small">' + esc(g.caption || g.name || '') + (g.tags && g.tags.length ? ' · ' + g.tags.map(function (id) { return esc(shortName(Core.person(d, id))); }).join(', ') : '') +
+              '</div><button type="button" class="btn sm ghost" data-fixphoto="' + g.id + '">Fix</button></div>';
+          }).join('') + '</div>';
+      case 'untag': return 'Took their tag off a photo';
+      case 'copyreq': case 'takedown':
+        var gp = Core.photo(d, x.photoId) || {};
+        return (s.type === 'copyreq' ? 'Asks for a <b>better copy</b> of a photo shared by ' : 'Asks to <b>remove</b> a photo shared by ') + esc(gp.by || '?') +
+          '<div>' + thumbBox(gp, true) + '</div>' + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
     }
     return esc(s.type);
   }
@@ -854,11 +869,12 @@
     t.innerHTML = (easy > 1 ? '<button class="btn block good" id="approveall">✔ Approve all ' + easy + (easy < pending.length ? ' without a red warning' : '') + '</button>' : '') +
       (pending.length ? pending.map(function (s) {
       var isDispute = s.type === 'dispute';
+      var isDispute = isDispute || s.type === 'takedown';
       return '<div class="card"><div>' + describe(d, s) + '</div>' + (s.data.photo ? photoImg(s.data.photo, 'thumb') : '') +
         '<div class="small muted" style="margin:6px 0">Sent by ' + esc(s.by) + ' · ' + esc(new Date(s.createdAt).toLocaleString()) + '</div>' +
         (s.flags || []).map(function (f) { return '<span class="flag ' + f.level + '">' + esc(f.text) + '</span>'; }).join('') +
-        '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (isDispute ? 'Agree: take link out' : 'Approve') + '</button>' +
-        '<button class="btn sm danger" data-reject="' + s.id + '">' + (isDispute ? 'Keep the link' : 'Reject') + '</button></div></div>';
+        '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (s.type === 'photos' ? 'Approve all' : s.type === 'copyreq' ? 'Done' : isDispute ? 'Agree: take it out' : 'Approve') + '</button>' +
+        '<button class="btn sm danger" data-reject="' + s.id + '" data-kind="' + s.type + '">' + (s.type === 'photos' ? 'Reject all' : s.type === 'copyreq' ? 'Ignore' : isDispute ? 'Keep it' : 'Reject') + '</button></div></div>';
     }).join('') : '<p class="empty">Nothing waiting. 🍺</p>') +
       (done.length ? '<h2>Recently dealt with</h2><div class="card small">' + done.map(function (s) {
         return '<div style="padding:4px 0;border-bottom:1px solid #EDF3F8">' + (s.status === 'approved' ? '✔' : '✕') + ' ' + describe(d, s).replace(/<div[^>]*>.*?<\/div>/g, '') + ' <span class="muted">(' + esc(s.by) + (s.auto ? ', went straight in' : s.reviewedBy === 'email' ? ', from email' : '') + ')</span></div>';
@@ -870,7 +886,14 @@
       if (r) { toast('Approved ' + (r.result || 0)); render(); } else this.disabled = false;
     };
     $$('[data-approve]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'approve', id: b.dataset.approve })) { toast('Approved'); render(); } else b.disabled = false; }; });
-    $$('[data-reject]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'reject', id: b.dataset.reject })) { toast('Done'); render(); } else b.disabled = false; }; });
+    $$('[data-reject]', t).forEach(function (b) {
+      b.onclick = async function () {
+        var reason = '';
+        if (b.dataset.kind === 'photos') { reason = prompt('Reason, shown to the person who shared them (optional):', ''); if (reason === null) return; }
+        b.disabled = true; if (await adminCall({ action: 'reject', id: b.dataset.reject, reason: reason })) { toast('Done'); render(); } else b.disabled = false;
+      };
+    });
+    wireFixPhotos(t); loadFiles(t);
   }
   function adminPeople(t, d) {
     t.innerHTML = '<input id="aq" type="search" placeholder="Search people"><div class="card" id="alist" style="margin-top:10px"></div>';
@@ -953,6 +976,297 @@
         d.links.map(function (l) { return [Core.nameOf(d, l.seniorId), Core.nameOf(d, l.fresherId), l.year, l.note, l.confirmed ? 'Confirmed' : 'Added by others', l.addedBy]; }))), 'text/csv');
     };
     $('#b-json').onclick = function () { saveFile(today + '_Longhorns_Fresher-Tree_Backup.json', JSON.stringify(d, null, 1), 'application/json'); };
+  }
+
+  /* ---------- The 70th archive (gallery) ----------
+     Files are private in the committee's Drive; Api.files() fetches them (after the PIN check) and keeps copies on the phone. */
+  var DECADES = ['1950s', '1960s', '1970s', '1980s', '1990s', '2000s', '2010s', '2020s'];
+  function photos() { return (st().photos || []).slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); }); }
+  function photosOf(pid) { return photos().filter(function (g) { return (g.tags || []).indexOf(pid) >= 0; }); }
+  function thumbBox(g, noLink) {
+    var inner = g.thumbId ? '<img data-file="' + esc(g.thumbId) + '" alt="">' : '<span class="gicon">' + (g.kind === 'pdf' ? '📄' : g.kind === 'video' ? '🎬' : '📷') + '<small>' + esc(g.caption || g.name || '') + '</small></span>';
+    return noLink ? '<span class="gthumb">' + inner + '</span>' : '<a class="gthumb" href="#/photo/' + esc(g.id) + '">' + inner + '</a>';
+  }
+  async function loadFiles(el) {
+    var imgs = $$('img[data-file]', el).filter(function (i) { return !i.src; });
+    if (!imgs.length) return;
+    var ids = imgs.map(function (i) { return i.dataset.file; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    var map = await Api.files(ids, S.adminPin || S.pin);
+    imgs.forEach(function (i) { if (map[i.dataset.file]) i.src = map[i.dataset.file]; else i.classList.add('nofile'); });
+  }
+  function photoStrip(p) {
+    var gp = photosOf(p.id); if (!gp.length) return '';
+    return '<div class="card"><h2 style="margin-top:0">Photos (' + gp.length + ')</h2><div class="ggrid">' + gp.slice(0, 12).map(function (g) { return thumbBox(g); }).join('') + '</div>' +
+      (gp.length > 12 ? '<a class="btn sm ghost" href="#/gallery?who=' + p.id + '">See all ' + gp.length + '</a>' : '') + '</div>';
+  }
+  function yearText(y) { return y ? esc(y) : ''; }
+
+  /* Gallery: newest first, filter by decade and album, search by name or nickname */
+  function galleryPage(v, r) {
+    var all = photos(), who = r.q.who ? P(r.q.who) : null;
+    v.innerHTML = '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">📤 Share photos</a></div>' +
+      '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' +
+      '<input id="gq" type="search" placeholder="Search a name or nickname" value="' + esc(who ? shortName(who) : '') + '">' +
+      '<div class="row" style="margin:8px 0"><select id="gdec"><option value="">Any decade</option>' + DECADES.map(function (d) { return '<option' + (r.q.decade === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
+      '<select id="galb"><option value="">Any album</option>' + Core.ALBUMS.map(function (a) { return '<option' + (r.q.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select></div>' +
+      '<div id="gcount" class="small muted"></div><div class="ggrid big" id="ggrid"></div>';
+    var whoId = who ? who.id : '';
+    function draw() {
+      var q = $('#gq').value.trim(), dec = $('#gdec').value, alb = $('#galb').value, ids = null;
+      if (q && !(who && q === shortName(who))) { whoId = ''; ids = st().people.filter(function (p) { return matches(p, q); }).map(function (p) { return p.id; }); }
+      var list = all.filter(function (g) {
+        if (dec && Core.decadeOf(g.year) !== dec) return false;
+        if (alb && g.album !== alb) return false;
+        if (whoId && (g.tags || []).indexOf(whoId) < 0) return false;
+        if (ids && !(g.tags || []).some(function (t) { return ids.indexOf(t) >= 0; }) && Core.norm(g.caption + ' ' + g.story).indexOf(Core.norm(q)) < 0) return false;
+        return true;
+      });
+      $('#gcount').textContent = list.length + ' of ' + all.length;
+      $('#ggrid').innerHTML = list.length ? list.slice(0, 120).map(function (g) { return thumbBox(g); }).join('') :
+        '<p class="empty">' + (all.length ? 'Nothing matches that.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
+      loadFiles($('#ggrid'));
+    }
+    $('#gq').oninput = draw; $('#gdec').onchange = draw; $('#galb').onchange = draw; draw();
+  }
+
+  /* One photo, large, with who's in it and the buttons */
+  function photoPage(v, r) {
+    var g = Core.photo(st(), r.id);
+    if (!g) { v.innerHTML = '<p class="empty">That photo is not in the archive (or is still waiting for approval). <a href="#/gallery">Back to the archive</a></p>'; return; }
+    var meTagged = S.me && (g.tags || []).indexOf(S.me.id) >= 0;
+    var tagged = (g.tags || []).map(function (id) { var p = P(id); return p ? '<a href="#/p/' + id + '">' + esc(shortName(p)) + '</a>' : ''; }).filter(Boolean);
+    if (g.others) tagged.push('and others');
+    v.innerHTML = '<p><a href="#/gallery">← The archive</a></p><div class="card gbig">' +
+      (g.kind === 'photo' ? '<img id="gimg" data-file="' + esc(g.thumbId) + '" alt="">' : '<div class="gicon big">' + (g.kind === 'pdf' ? '📄' : '🎬') + '</div>') +
+      '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
+      '<div class="small muted">' + [yearText(g.year), esc(g.album || '')].filter(Boolean).join(' · ') + '</div>' +
+      (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' : '<p class="small muted">Nobody tagged yet.</p>') +
+      (g.story ? '<p>' + esc(g.story).replace(/\n/g, '<br>') + '</p>' : '') +
+      '<p class="small muted">Shared by ' + esc(g.by) + '</p>' +
+      '<div class="row">' +
+      (g.kind === 'photo' ? '<button class="btn" id="gsave">Save to my phone</button>' : '') +
+      (g.kind === 'pdf' ? '<button class="btn" id="gsave">Open the PDF</button>' : '') +
+      (g.kind === 'video' ? '<a class="btn" href="' + esc(g.url) + '" target="_blank" rel="noopener noreferrer">▶ Watch the video</a>' : '') +
+      (g.kind !== 'video' ? '<button class="btn ghost" id="gcopy">Ask for a better copy</button>' : '') +
+      (meTagged ? '<button class="btn ghost" id="guntag">That\'s not me / take my tag off</button>' : '') +
+      '<button class="btn danger" id="gremove">Ask to remove</button></div>' +
+      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: fix details</button><button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
+      '</div>';
+    loadFiles(v).then(function () {
+      var img = $('#gimg'); if (!img || !g.fileId) return;
+      Api.files([g.fileId], S.adminPin || S.pin).then(function (m) { if (m[g.fileId]) img.src = m[g.fileId]; }); // then the big one
+    });
+    if ($('#gsave')) $('#gsave').onclick = async function () {
+      var b = this; b.disabled = true; b.textContent = 'Getting it…';
+      var m = await Api.files([g.fileId], S.adminPin || S.pin); b.disabled = false; b.textContent = g.kind === 'pdf' ? 'Open the PDF' : 'Save to my phone';
+      if (!m[g.fileId]) return toast('No signal - try again when you are online');
+      var blob = await (await fetch(m[g.fileId])).blob();
+      var name = 'Vikings_' + (g.year || '') + '_' + String(g.caption || g.name || g.id).replace(/[^\w]+/g, '-').slice(0, 40) + (g.kind === 'pdf' ? '.pdf' : '.jpg');
+      saveFile(name, blob, g.kind === 'pdf' ? 'application/pdf' : 'image/jpeg');
+    };
+    if ($('#gcopy')) $('#gcopy').onclick = function () { askAbout(g, 'copyreq'); };
+    $('#gremove').onclick = function () { askAbout(g, 'takedown'); };
+    if ($('#guntag')) $('#guntag').onclick = function () {
+      if (!confirm('Take your tag off this photo?')) return;
+      sendSubs([{ type: 'untag', by: S.me.name, byId: S.me.id, data: { photoId: g.id, personId: S.me.id } }], function () { toast('Tag taken off'); render(); });
+    };
+    if ($('#gfix')) $('#gfix').onclick = async function () { if (!S.admin) await adminCall({ action: 'admin' }); if (S.admin) editPhoto(g.id); };
+    if ($('#gadel')) $('#gadel').onclick = async function () {
+      if (!confirm('Take this out of the archive? The file moves to the Removed folder in Drive.')) return;
+      if (await adminCall({ action: 'removePhoto', id: g.id })) { toast('Removed'); location.hash = '#/gallery'; }
+    };
+  }
+  function askAbout(g, type) {
+    var copy = type === 'copyreq';
+    var box = modal('<h2>' + (copy ? 'Ask for a better copy' : 'Ask to remove this') + '</h2>' +
+      '<p class="small">' + (copy ? 'The committee will ask the person who shared it for the original. Their details stay private.' :
+        'The committee will have a look and take it out. Nothing is shown until they do.') + '</p>' + whoBlock() +
+      '<label for="cmt">' + (copy ? 'Anything to add? (optional)' : 'Why? (optional)') + '</label><textarea id="cmt"></textarea>' +
+      '<div class="row" style="margin-top:12px"><button class="btn' + (copy ? '' : ' danger') + '" id="ok">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    var who = wirePicker($('.picker', box), S.me);
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = who.get(); if (!me) return toast('Pick who you are first');
+      var extra = [], byId = resolveMe(me, extra);
+      sendSubs(extra.concat([{ type: type, by: me.name, byId: byId, data: { photoId: g.id, comment: $('#cmt').value } }]), function () {
+        toast(copy ? 'Sent. We\'ve asked the person who shared it.' : 'Sent to the committee. Thanks.', 5000);
+      });
+      closeModal();
+    };
+  }
+
+  /* People tags: a name picker from the tree, plus "and others we don't know" */
+  function tagsHtml() {
+    return '<div class="tagbox"><div class="tag-chips"></div>' + pickerHtml('tag', "Who's in this? Type a name") +
+      '<label class="check"><input type="checkbox" class="t-others"> And others we don\'t know</label></div>';
+  }
+  function wireTags(box, tags, others) {
+    var chips = $('.tag-chips', box), pk;
+    function draw() {
+      chips.innerHTML = tags.map(function (id) { return '<span class="tagchip">' + esc(shortName(P(id))) + ' <button type="button" aria-label="Take off" data-x="' + id + '">✕</button></span>'; }).join('');
+      $$('[data-x]', chips).forEach(function (b) { b.onclick = function () { tags.splice(tags.indexOf(b.dataset.x), 1); draw(); }; });
+    }
+    pk = wirePicker($('.picker', box), null, function (v) {
+      if (!v) return;
+      if (v.isNew) toast('Only people already in the tree can be tagged. Put other names in the caption.', 5000);
+      else if (tags.indexOf(v.id) < 0) tags.push(v.id);
+      setTimeout(function () { pk.set(null); $('.pick-input', box).value = ''; draw(); }, 0);
+    });
+    $('.t-others', box).checked = !!others; draw();
+    return { get: function () { return { tags: tags.slice(), others: $('.t-others', box).checked }; } };
+  }
+  function yearPickers(cur) {
+    var dec = Core.decadeOf(cur), yr = /^\d{4}$/.test(cur || '') ? cur : '';
+    return '<div class="row"><select class="y-dec"><option value="">Decade…</option>' + DECADES.map(function (d) { return '<option' + (d === dec ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
+      '<select class="y-yr"' + (yr ? '' : '') + '></select></div>';
+  }
+  function wireYear(box, cur) {
+    var dec = $('.y-dec', box), yr = $('.y-yr', box), want = /^\d{4}$/.test(cur || '') ? cur : '';
+    function fill() {
+      var d = dec.value; yr.innerHTML = '<option value="">' + (d ? 'Not sure of the year' : 'Year') + '</option>';
+      if (d) for (var y = +d.slice(0, 4); y < +d.slice(0, 4) + 10 && y <= new Date().getFullYear(); y++) yr.innerHTML += '<option' + (String(y) === want ? ' selected' : '') + '>' + y + '</option>';
+      yr.disabled = !d;
+    }
+    dec.onchange = function () { want = ''; fill(); }; fill();
+    return function () { return yr.value || dec.value; };
+  }
+
+  /* Upload: up to 20 photos / PDFs / video links in one go. Photos are shrunk on the phone first;
+     with no signal they wait on the phone and send themselves later. */
+  async function shrinkTo(file, size, maxLen) {
+    var img = await loadImage(file), q = 0.82;
+    for (var i = 0; i < 14; i++) {
+      var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, s = Math.min(1, size / Math.max(w, h));
+      var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      var url = c.toDataURL('image/jpeg', q);
+      if (url.length <= maxLen) return url;
+      if (q > 0.6) q -= 0.07; else size = Math.round(size * 0.85);
+    }
+    throw new Error('Could not make that photo small enough');
+  }
+  function readAsDataUrl(file) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsDataURL(file); }); }
+  var upItems = []; // what's been picked on the Upload screen (kept while the app is open)
+  function uploadPage(v) {
+    var me = S.me && P(S.me.id);
+    if (!me) {
+      v.innerHTML = '<h1>Share photos</h1><div class="card"><h2 style="margin-top:0">First, who are you?</h2>' +
+        '<p>Every photo shows who shared it, so the committee can ask you for a better copy if someone wants one. Pick yourself in the tree.</p>' +
+        whoBlock() + '<button class="btn block" id="umeok">That\'s me</button>' +
+        '<p class="small muted">Not in the tree yet? <a href="#/add">Add yourself first</a>. Once the committee approves you, come back here.</p></div>';
+      var who = wirePicker($('.picker', v), null);
+      $('#umeok').onclick = function () {
+        var m = who.get(); if (!m) return toast('Pick who you are first');
+        if (m.isNew) return toast('You need to be in the tree first. Tap "Add yourself first".', 5000);
+        S.me = m; store.set('lh-me', m); render();
+      };
+      return;
+    }
+    var mine = (st().photoStatus || []).filter(function (g) { return g.byId === me.id; });
+    var mineOk = photos().filter(function (g) { return g.byId === me.id; });
+    v.innerHTML = '<h1>Share photos</h1><p class="muted">Old photos, clippings, team sheets, newsletters and stories for the 70th archive. The committee checks everything before it shows.</p>' +
+      '<div class="card"><label for="ufiles" class="btn block">📷 Pick photos or PDFs (up to 20)</label><input id="ufiles" type="file" accept="image/*,application/pdf" multiple hidden>' +
+      '<div class="row"><input id="uvid" type="url" placeholder="Or paste a video link (YouTube, Facebook…)" style="flex:1"><button class="btn sm ghost" id="uvidadd" type="button">Add</button></div>' +
+      '<div id="uitems"></div></div>' +
+      '<div class="card"><h2 style="margin-top:0">About this lot</h2>' +
+      '<label>When? (required)</label>' + yearPickers('') +
+      '<label for="ualb">Album</label><select id="ualb"><option value="">Pick one (optional)</option>' + Core.ALBUMS.map(function (a) { return '<option>' + esc(a) + '</option>'; }).join('') + '</select>' +
+      '<label for="ustory">The story behind them (optional)</label><textarea id="ustory" placeholder="Who, where, what happened…"></textarea>' +
+      '<label class="check"><input type="checkbox" id="ujun"> There are no recognisable current juniors (under 18) in these</label>' +
+      '<p class="small muted">Shared by <b>' + esc(shortName(me)) + '</b>. Photos are made smaller on your phone (good for screens, not for printing). If someone wants a better copy, the committee will ask you.</p>' +
+      '<button class="btn block" id="usend">Send to the committee</button></div>' +
+      (mine.length || mineOk.length ? '<div class="card"><h2 style="margin-top:0">My uploads</h2>' +
+        (mineOk.length ? '<p>✔ ' + mineOk.length + ' in the archive. <a href="#/gallery">See them</a></p>' : '') +
+        mine.slice(-20).reverse().map(function (g) {
+          return '<div class="small" style="padding:4px 0">' + (g.status === 'pending' ? '⏳ Waiting for approval' : g.status === 'rejected' ? '✕ Not approved' + (g.reason ? ': ' + esc(g.reason) : '') : '✕ Removed') +
+            ' · ' + esc(g.caption || ({ pdf: 'PDF', video: 'Video link' }[g.kind] || 'Photo')) + '</div>';
+        }).join('') + '</div>' : '');
+    var getYear = wireYear(v, '');
+    function drawItems() {
+      var box = $('#uitems');
+      box.innerHTML = upItems.map(function (it, i) {
+        return '<div class="upitem" data-i="' + i + '"><div class="row" style="align-items:flex-start">' +
+          (it.kind === 'photo' ? '<img class="thumb" src="' + it.thumb + '" alt="" style="max-width:110px;margin:0">' : '<span class="gicon">' + (it.kind === 'pdf' ? '📄' : '🎬') + '<small>' + esc(it.name || it.url) + '</small></span>') +
+          '<div style="flex:1;min-width:160px"><input type="text" class="u-cap" placeholder="Caption (optional)" value="' + esc(it.caption || '') + '">' + tagsHtml() + '</div>' +
+          '<button type="button" class="btn sm danger" data-del="' + i + '">✕</button></div></div>';
+      }).join('') + (upItems.length ? '<p class="small muted">' + upItems.length + ' of 20</p>' : '');
+      $$('.upitem', box).forEach(function (el) {
+        var it = upItems[+el.dataset.i];
+        it.tagger = wireTags($('.tagbox', el), it.tags || (it.tags = []), it.others);
+        $('.u-cap', el).oninput = function () { it.caption = this.value; };
+        $('.t-others', el).onchange = function () { it.others = this.checked; };
+      });
+      $$('[data-del]', box).forEach(function (b) { b.onclick = function () { upItems.splice(+b.dataset.del, 1); drawItems(); }; });
+    }
+    $('#ufiles').onchange = async function () {
+      var list = Array.prototype.slice.call(this.files || []); this.value = '';
+      if (upItems.length + list.length > 20) { toast('Up to 20 at a time. Send these, then do the next lot.', 5000); list = list.slice(0, 20 - upItems.length); }
+      toast('Getting them ready…', 60000);
+      for (var i = 0; i < list.length; i++) {
+        var f = list[i], copy = new File([await f.arrayBuffer()], f.name || 'file', { type: f.type });
+        try {
+          if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
+            if (f.size > 10 * 1024 * 1024) { toast(f.name + ' is over 10 MB. Email it to the committee instead.', 6000); continue; }
+            upItems.push({ kind: 'pdf', name: f.name.replace(/\.pdf$/i, ''), full: await readAsDataUrl(new File([copy], f.name, { type: 'application/pdf' })) });
+          } else {
+            upItems.push({ kind: 'photo', full: await shrinkTo(copy, 2000, 560000), thumb: await shrinkTo(copy, 360, 40000) });
+          }
+        } catch (e) { toast('Could not read ' + (f.name || 'one of those') + '. Skipped it.', 5000); }
+      }
+      toast('Ready. Add captions and tag who\'s in them.', 3000);
+      drawItems();
+    };
+    $('#uvidadd').onclick = function () {
+      var u = $('#uvid').value.trim(); if (!u) return;
+      if (!/^https:\/\/\S+$/.test(u)) return toast('Paste the whole link, starting with https://');
+      if (upItems.length >= 20) return toast('Up to 20 at a time');
+      upItems.push({ kind: 'video', url: u, name: 'Video link' }); $('#uvid').value = ''; drawItems();
+    };
+    drawItems();
+    $('#usend').onclick = async function () {
+      if (!upItems.length) return toast('Pick some photos first');
+      var year = getYear(); if (!year) return toast('Pick the decade (and the year if you know it)');
+      if (!$('#ujun').checked) return toast('Tick the box to say there are no recognisable current juniors in these', 5000);
+      var batch = Core.uid('b'), album = $('#ualb').value, story = $('#ustory').value.trim(), btn = this;
+      var items = upItems.map(function (it) {
+        var tg = it.tagger ? it.tagger.get() : { tags: it.tags || [], others: !!it.others };
+        return { id: Core.uid('g'), batch: batch, kind: it.kind, full: it.full || null, thumb: it.thumb || null, url: it.url || '', name: it.name || '',
+          year: year, album: album, caption: it.caption || '', story: story, tags: tg.tags, others: tg.others, by: me.name, byId: me.id };
+      });
+      btn.disabled = true; btn.textContent = 'Saving…';
+      try {
+        await Api.queuePhotos({ batch: batch, items: items, sub: { type: 'photos', by: me.name, byId: me.id, data: { batch: batch, ids: items.map(function (x) { return x.id; }), juniorsOk: true } } });
+      } catch (e) { btn.disabled = false; btn.textContent = 'Send to the committee'; return toast('Could not save them on this phone: ' + e.message, 6000); }
+      upItems = []; updateChip();
+      v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">📸</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
+        '<p>' + (navigator.onLine ? 'Sending now. ' : 'Saved on this phone. They send when you have signal. ') + 'They show in the archive once the committee has had a look.</p>' +
+        '<p class="small muted">Keep the app open until the top says nothing is waiting to send.</p>' +
+        '<a class="btn block" href="#/upload">Share more</a><a class="btn block ghost" href="#/gallery">See the archive</a></div>';
+      flush();
+    };
+  }
+
+  /* Committee: fix a photo's details before (or after) approving */
+  function wireFixPhotos(el) {
+    $$('[data-fixphoto]', el).forEach(function (b) { b.onclick = async function () { if (!S.admin) await adminCall({ action: 'admin' }); if (S.admin) editPhoto(b.dataset.fixphoto); }; });
+  }
+  function editPhoto(id) {
+    var d = S.admin, g = Core.photo(d, id); if (!g) return;
+    var box = modal('<h2>Fix details</h2>' + thumbBox(g, true) +
+      '<label>Caption</label><input id="p-cap" type="text" value="' + esc(g.caption || g.name || '') + '">' +
+      '<label>When</label>' + yearPickers(g.year) +
+      '<label>Album</label><select id="p-alb"><option value="">None</option>' + Core.ALBUMS.map(function (a) { return '<option' + (g.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select>' +
+      '<label>Story</label><textarea id="p-story">' + esc(g.story || '') + '</textarea>' +
+      '<label>Who\'s in it</label>' + tagsHtml() +
+      '<div class="row" style="margin-top:14px"><button class="btn" id="p-save">Save</button><button class="btn ghost" id="p-cancel">Cancel</button></div>');
+    loadFiles(box);
+    var getYear = wireYear(box, g.year), tagger = wireTags($('.tagbox', box), (g.tags || []).slice(), g.others);
+    $('#p-cancel', box).onclick = closeModal;
+    $('#p-save', box).onclick = async function () {
+      var tg = tagger.get(), f = { caption: $('#p-cap', box).value, year: getYear(), album: $('#p-alb', box).value, story: $('#p-story', box).value, tags: tg.tags, others: tg.others };
+      if (g.kind === 'pdf') f.name = f.caption;
+      if (await adminCall({ action: 'editPhoto', id: id, fields: f })) { toast('Saved'); closeModal(); render(); }
+    };
   }
 
   /* ---------- start ---------- */

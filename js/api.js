@@ -52,7 +52,7 @@ var Api = (function () {
     return st;
   }
   function demoLoad() {
-    try { var s = JSON.parse(localStorage.getItem(DEMO_KEY)); if (s && s.people) return s; } catch (e) {}
+    try { var s = JSON.parse(localStorage.getItem(DEMO_KEY)); if (s && s.people) { s.photos = s.photos || []; return s; } } catch (e) {}
     var st = demoSeed(); demoSave(st); return st;
   }
   function demoSave(st) { localStorage.setItem(DEMO_KEY, JSON.stringify(st)); }
@@ -64,6 +64,8 @@ var Api = (function () {
     { name: 'Luke Harris', level: 'bronze', year: '2027' }, { name: 'Anonymous Longhorn', level: 'other', year: '2027', amount: 150 },
     { name: 'Tom Cole', level: 'bronze', year: 'Before 2026' }, { name: 'Dave Ryan', level: 'gold', year: 'Before 2026' }
   ];
+  var demoFiles = {};
+  function demoThumbs() { try { return JSON.parse(localStorage.getItem('lh-demo-thumbs')) || {}; } catch (e) { return {}; } }
   function viewOf(st, admin) { var v = Core.view(st, admin); v.donors = DEMO_DONORS; return v; }
 
   // Same shape as the Apps Script handler in backend/Code.gs
@@ -72,6 +74,21 @@ var Api = (function () {
     if (!isMember) return { ok: false, error: 'pin' };
     var st = demoLoad(), now = new Date().toISOString(), res = { ok: true, admin: isAdmin };
     if (req.action === 'data') { res.data = viewOf(st, false); return res; }
+    if (req.action === 'files') { // demo: small copies kept in this browser, big ones only until the page reloads
+      res.files = {}; var ok = {};
+      st.photos.forEach(function (g) { if (g.status === 'approved' || (isAdmin && g.status !== 'sending')) { ok[g.fileId] = g; ok[g.thumbId] = g; } });
+      (req.ids || []).forEach(function (id) { var g = ok[id]; if (g) res.files[id] = demoFiles[id] || demoThumbs()[g.thumbId] || ''; });
+      return res;
+    }
+    if (req.action === 'upload') {
+      var rec = Core.cleanUpload(req.photo);
+      if (!Core.photo(st, rec.id)) {
+        if (rec.kind !== 'video') { rec.fileId = 'df_' + rec.id; demoFiles[rec.fileId] = req.photo.full; }
+        if (rec.kind === 'photo') { rec.thumbId = 'dt_' + rec.id; var th = demoThumbs(); th[rec.thumbId] = req.photo.thumb; localStorage.setItem('lh-demo-thumbs', JSON.stringify(th)); }
+        Core.addUpload(st, rec, now); demoSave(st);
+      }
+      return { ok: true, id: rec.id };
+    }
     if (req.action === 'submit') { res.ids = Core.addSubs(st, req.subs, now); res.auto = Core.autoApprove(st, res.ids, now); }
     else {
       if (!isAdmin) return { ok: false, error: 'admin' };
@@ -104,6 +121,8 @@ var Api = (function () {
   }
   async function doFlush(pin) {
     var o = outbox(), sent = 0, auto = 0, errors = [], data = null;
+    var pr = await flushPhotos(pin); sent += pr.sent; errors = errors.concat(pr.errors); data = pr.data || data;
+    o = outbox();
     while (o.length) {
       var item = o[0], res;
       try { res = await call({ action: 'submit', pin: pin, subs: item.subs }); }
@@ -115,6 +134,81 @@ var Api = (function () {
     return { sent: sent, auto: auto, left: o.length, errors: errors, data: data };
   }
 
+  /* Photo batches wait in IndexedDB (too big for localStorage) until they reach the server.
+     Each file goes up on its own, then the batch is handed to the committee in one go. */
+  function db() {
+    return new Promise(function (res, rej) {
+      var r = indexedDB.open('lh-db', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('batches', { keyPath: 'batch' }); };
+      r.onsuccess = function () { res(r.result); }; r.onerror = function () { rej(r.error); };
+    });
+  }
+  async function store(mode, fn) {
+    var d = await db();
+    return new Promise(function (res, rej) {
+      var tx = d.transaction('batches', mode), req = fn(tx.objectStore('batches'));
+      tx.oncomplete = function () { res(req && req.result); }; tx.onerror = function () { rej(tx.error); };
+    });
+  }
+  var photoWaiting = 0;
+  async function countPhotos() {
+    try { var all = await store('readonly', function (s) { return s.getAll(); }); photoWaiting = all.reduce(function (n, b) { return n + b.items.length; }, 0); }
+    catch (e) { photoWaiting = 0; }
+    return photoWaiting;
+  }
+  async function queuePhotos(batch) { await store('readwrite', function (s) { return s.put(batch); }); return countPhotos(); }
+  async function flushPhotos(pin) {
+    var r = { sent: 0, errors: [], data: null }, all;
+    try { all = await store('readonly', function (s) { return s.getAll(); }); } catch (e) { return r; }
+    for (var b = 0; b < all.length; b++) {
+      var batch = all[b], stop = false, refused = '';
+      for (var i = 0; i < batch.items.length; i++) {
+        var it = batch.items[i]; if (it.sent) continue;
+        var res;
+        try { res = await call({ action: 'upload', pin: pin, photo: it }); } catch (e) { stop = true; break; } // no signal
+        if (!res.ok) { refused = res.error; break; }
+        it.sent = true; it.full = null; it.thumb = null; // free the space on the phone
+        await store('readwrite', function (s) { return s.put(batch); });
+      }
+      if (stop) break;
+      if (!refused) {
+        try { var sr = await call({ action: 'submit', pin: pin, subs: [batch.sub] }); } catch (e) { break; }
+        if (sr.ok) { r.sent += batch.items.length; r.data = sr.data || r.data; } else refused = sr.error;
+      }
+      if (refused) r.errors.push(refused); // a real refusal: drop it so it does not block the rest
+      await store('readwrite', function (s) { return s.delete(batch.batch); });
+    }
+    await countPhotos();
+    return r;
+  }
+
+  /* Gallery files come from the backend (they are private in Drive). Copies are kept on the phone
+     (Cache Storage) so photos already looked at open with no signal. */
+  var mem = {};
+  function cacheKey(id) { return new URL('photo-cache/' + id, location.href).href; }
+  async function cached(id) {
+    if (mem[id]) return mem[id];
+    try { var c = await caches.open('lh-photos'), r = await c.match(cacheKey(id)); if (r) { mem[id] = URL.createObjectURL(await r.blob()); return mem[id]; } } catch (e) {}
+    return null;
+  }
+  async function files(ids, pin) {
+    var out = {}, need = [];
+    for (var i = 0; i < ids.length; i++) { var u = await cached(ids[i]); if (u) out[ids[i]] = u; else need.push(ids[i]); }
+    for (var k = 0; k < need.length; k += 30) {
+      var part = need.slice(k, k + 30), res;
+      try { res = await call({ action: 'files', pin: pin, ids: part }); } catch (e) { break; }
+      if (!res.ok) break;
+      for (var id in res.files) {
+        if (!res.files[id]) continue;
+        var blob = await (await fetch(res.files[id])).blob();
+        try { var c = await caches.open('lh-photos'); await c.put(cacheKey(id), new Response(blob)); } catch (e) {}
+        out[id] = mem[id] = URL.createObjectURL(blob);
+      }
+    }
+    return out;
+  }
+
   return { call: call, isDemo: isDemo, queue: queue, flush: flush, outbox: outbox,
+    queuePhotos: queuePhotos, countPhotos: countPhotos, photosWaiting: function () { return photoWaiting; }, files: files,
     resetDemo: function () { localStorage.removeItem(DEMO_KEY); } };
 })();

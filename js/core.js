@@ -6,11 +6,13 @@
      link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
      sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
 var Core = (function () {
-  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join'];
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown'];
+  // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
+  var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
 
   function uid(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-  function empty() { return { people: [], links: [], subs: [] }; }
+  function empty() { return { people: [], links: [], subs: [], photos: [] }; }
   function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(); }
 
   function lev(a, b) {
@@ -33,6 +35,7 @@ var Core = (function () {
 
   function person(st, id) { for (var i = 0; i < st.people.length; i++) if (st.people[i].id === id) return st.people[i]; return null; }
   function link(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].id === id) return st.links[i]; return null; }
+  function photo(st, id) { var l = st.photos || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
   function sub(st, id) { for (var i = 0; i < st.subs.length; i++) if (st.subs[i].id === id) return st.subs[i]; return null; }
   function seniorLink(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].fresherId === id) return st.links[i]; return null; }
   function fresherLinks(st, id) { return st.links.filter(function (l) { return l.seniorId === id; }); }
@@ -111,9 +114,59 @@ var Core = (function () {
         if (!c.name) throw new Error('A name is needed');
         if (!c.email && !c.phone) throw new Error('Leave an email or phone so the treasurer can reach you');
         break;
+      case 'photos':
+        c.batch = str(d.batch, 40); if (!/^b_[a-z0-9]+$/.test(c.batch)) throw new Error('Bad batch');
+        if (!Array.isArray(d.ids) || !d.ids.length || d.ids.length > 20) throw new Error('Up to 20 photos at a time');
+        c.ids = d.ids.map(function (x) { return cleanId(x, 'g'); });
+        if (d.juniorsOk !== true) throw new Error('Tick the box to say there are no recognisable current juniors');
+        c.juniorsOk = true; break;
+      case 'untag': c.photoId = cleanId(d.photoId, 'g'); c.personId = cleanId(d.personId, 'p'); break;
+      case 'copyreq': case 'takedown': c.photoId = cleanId(d.photoId, 'g'); c.comment = str(d.comment, 300); break;
     }
+    if (TYPES.indexOf(raw.type) >= 7 && !raw.byId) throw new Error('Pick who you are first');
     return { type: raw.type, by: str(raw.by, 80) || 'Someone', byId: raw.byId ? cleanId(raw.byId, 'p') : '', data: c };
   }
+
+  /* ---------- gallery ----------
+     photo: { id, batch, kind: photo|pdf|video, fileId, thumbId, url, name, year, album, caption, story, tags: [personId], others,
+              by, byId, status: sending|pending|approved|rejected|removed, reason, createdAt, reviewedAt } */
+  function decadeOf(y) { var m = /^(\d{3})/.exec(String(y || '')); return m ? m[1] + '0s' : ''; }
+  function cleanPhotoMeta(d, c) {
+    d = d || {}; c = c || {};
+    if (d.year !== undefined) {
+      c.year = str(d.year, 6);
+      if (!/^(19[5-9]|20[0-3])\d$|^(19[5-9]|20[0-3])0s$/.test(c.year)) throw new Error('Pick the year or the decade');
+    }
+    if (d.album !== undefined) { c.album = str(d.album, 40); if (c.album && ALBUMS.indexOf(c.album) < 0) c.album = 'Other'; }
+    if (d.caption !== undefined) c.caption = str(d.caption, 200);
+    if (d.story !== undefined) c.story = str(d.story, 1500);
+    if (d.name !== undefined) c.name = str(d.name, 120);
+    if (d.tags !== undefined) {
+      if (!Array.isArray(d.tags) || d.tags.length > 40) throw new Error('Too many people tagged');
+      c.tags = d.tags.map(function (x) { return cleanId(x, 'p'); }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+    }
+    if (d.others !== undefined) c.others = !!d.others;
+    return c;
+  }
+  // One photo, PDF or video link arriving from the app (the file itself is stored separately by the backend)
+  function cleanUpload(raw) {
+    raw = raw || {};
+    var c = cleanPhotoMeta({ year: raw.year, album: raw.album, caption: raw.caption, story: raw.story, name: raw.name, tags: raw.tags || [], others: raw.others }, {});
+    c.id = cleanId(raw.id, 'g'); c.batch = str(raw.batch, 40);
+    if (!/^b_[a-z0-9]+$/.test(c.batch)) throw new Error('Bad batch');
+    c.kind = ['photo', 'pdf', 'video'].indexOf(raw.kind) >= 0 ? raw.kind : '';
+    if (!c.kind) throw new Error('Unknown kind of file');
+    if (c.kind === 'video') { c.url = str(raw.url, 500); if (!/^https:\/\/\S+$/.test(c.url)) throw new Error('A video link must start with https://'); }
+    c.by = str(raw.by, 80) || 'Someone'; c.byId = cleanId(raw.byId, 'p');
+    return c;
+  }
+  function addUpload(st, c, now) {
+    st.photos = st.photos || [];
+    var ex = photo(st, c.id); if (ex) return ex; // sent twice (patchy signal): keep the first
+    if (!person(st, c.byId)) throw new Error('Pick yourself in the tree before sharing photos');
+    c.status = 'sending'; c.createdAt = now; st.photos.push(c); return c;
+  }
+  function batchPhotos(st, d) { return (st.photos || []).filter(function (p) { return d.ids.indexOf(p.id) >= 0; }); }
 
   function addSubs(st, list, now) {
     if (!Array.isArray(list) || !list.length) throw new Error('Nothing to send');
@@ -127,6 +180,13 @@ var Core = (function () {
     var ids = [];
     cleaned.forEach(function (s) {
       if (st.subs.some(function (o) { return o.status === 'pending' && same(o, s); })) return;
+      if (s.type === 'photos') {
+        var got = batchPhotos(st, s.data);
+        if (!got.length) throw new Error('The photos did not arrive. Try again with signal.');
+        s.data.ids = got.map(function (p) { return p.id; });
+        got.forEach(function (p) { if (p.status === 'sending') p.status = 'pending'; });
+      }
+      if (['untag', 'copyreq', 'takedown'].indexOf(s.type) >= 0 && !photo(st, s.data.photoId)) throw new Error('That photo is no longer there');
       s.id = uid('s'); s.status = 'pending'; s.createdAt = now; st.subs.push(s); ids.push(s.id);
     });
     return ids;
@@ -175,6 +235,10 @@ var Core = (function () {
     if (s.type === 'profile' && d.photo) add('info', 'Includes a photo - check it before approving');
     if (s.type === 'remove') add('amber', 'Approving wipes their photo, blurb, nickname and contact details. Their name stays in the tree.');
     if (s.type === 'join') add('info', 'Membership: add to the register once their $30 (or $50) arrives');
+    if (s.type === 'photos') add('amber', 'Check there are no recognisable current juniors (under 18)');
+    if (s.type === 'copyreq') add('info', 'Ask the person who shared it for the original, then tap Done');
+    if (s.type === 'takedown') add('amber', 'Agreeing takes it out of the app. The file moves to the Removed folder in Drive.');
+    if (['untag', 'copyreq', 'takedown'].indexOf(s.type) >= 0 && !photo(st, d.photoId)) add('red', 'That photo is no longer there');
     return f;
   }
 
@@ -238,12 +302,26 @@ var Core = (function () {
         if (d.phone) p.phone = d.phone;
         p.joinedAt = now;
         break;
+      case 'photos':
+        batchPhotos(st, d).forEach(function (ph) { if (ph.status === 'pending') { ph.status = 'approved'; ph.reviewedAt = now; } });
+        break;
+      case 'untag':
+        ph = photo(st, d.photoId); if (ph) ph.tags = (ph.tags || []).filter(function (x) { return x !== d.personId; });
+        break;
+      case 'copyreq': break; // the committee asks the person who shared it
+      case 'takedown':
+        ph = photo(st, d.photoId); if (ph) { ph.status = 'removed'; ph.reviewedAt = now; }
+        break;
     }
     s.status = 'approved'; s.reviewedAt = now;
   }
-  function reject(st, id, now) {
+  var ph;
+  function reject(st, id, now, reason) {
     var s = sub(st, id);
     if (!s || s.status !== 'pending') throw new Error('That item has already been dealt with');
+    if (s.type === 'photos') batchPhotos(st, s.data).forEach(function (p) {
+      if (p.status === 'pending') { p.status = 'rejected'; p.reviewedAt = now; if (reason) p.reason = str(reason, 200); }
+    });
     s.status = 'rejected'; s.reviewedAt = now;
   }
   function hasLevel(st, s, level) { return flags(st, s).some(function (f) { return f.level === level; }); }
@@ -260,6 +338,7 @@ var Core = (function () {
       if (s.type === 'person') safe = d.id === s.byId && !d.photo && !hasLevel(st, s, 'amber') && !hasLevel(st, s, 'red');
       else if (s.type === 'profile') safe = d.personId === s.byId && !d.photo && !!person(st, d.personId);
       else if (s.type === 'confirm') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
+      else if (s.type === 'untag') { var g = photo(st, d.photoId); safe = !!g && s.byId === d.personId && (g.tags || []).indexOf(d.personId) >= 0; }
       if (!safe) return;
       try { approve(st, id, now); s.auto = true; done.push(id); } catch (e) { /* leave it for the committee */ }
     });
@@ -270,6 +349,7 @@ var Core = (function () {
     var n = 0;
     st.subs.filter(function (s) { return s.status === 'pending'; }).forEach(function (s) {
       if (s.status !== 'pending' || hasLevel(st, s, 'red')) return; // may have been approved along with a link
+      if (s.type === 'takedown' || s.type === 'copyreq') return; // these need a person to look
       try { approve(st, s.id, now); n++; } catch (e) { /* leave it */ }
     });
     return n;
@@ -278,7 +358,13 @@ var Core = (function () {
     var p;
     switch (req.action) {
       case 'approve': approve(st, req.id, now); break;
-      case 'reject': reject(st, req.id, now); break;
+      case 'reject': reject(st, req.id, now, req.reason); break;
+      case 'editPhoto':
+        var g = photo(st, req.id); if (!g) throw new Error('Photo not found');
+        var f = cleanPhotoMeta(req.fields, {}); Object.keys(f).forEach(function (k) { g[k] = f[k]; }); break;
+      case 'removePhoto':
+        g = photo(st, req.id); if (!g) throw new Error('Photo not found');
+        g.status = 'removed'; g.reviewedAt = now; break;
       case 'approveAll': return approveAll(st, now);
       case 'editPerson':
         p = person(st, req.id); if (!p) throw new Error('Person not found');
@@ -300,7 +386,9 @@ var Core = (function () {
   /* ---------- what each kind of user gets to see ---------- */
   function view(st, admin) {
     var copy = JSON.parse(JSON.stringify(st));
+    copy.photos = copy.photos || [];
     if (admin) {
+      copy.photos = copy.photos.filter(function (g) { return g.status !== 'sending'; });
       var reviewed = copy.subs.filter(function (s) { return s.status !== 'pending'; }).slice(-150);
       copy.subs = copy.subs.filter(function (s) { return s.status === 'pending'; }).concat(reviewed);
       copy.subs.forEach(function (s) { if (s.status === 'pending') s.flags = flags(st, s); });
@@ -310,6 +398,12 @@ var Core = (function () {
       if (!p.showContact) { delete p.email; delete p.phone; }
       delete p.joinedAt;
     });
+    // Members see approved photos only; for "My uploads" they get the status of the others, without the files
+    copy.photoStatus = copy.photos.filter(function (g) { return g.status !== 'approved' && g.status !== 'sending'; }).map(function (g) {
+      return { id: g.id, byId: g.byId, status: g.status, reason: g.reason || '', kind: g.kind, caption: g.caption || g.name || '', createdAt: g.createdAt };
+    });
+    copy.photos = copy.photos.filter(function (g) { return g.status === 'approved'; });
+    copy.photos.forEach(function (g) { delete g.reason; });
     copy.pending = copy.subs.filter(function (s) { return s.status === 'pending'; }).length; // just a number, for the committee banner
     delete copy.subs;
     return copy;
@@ -320,6 +414,7 @@ var Core = (function () {
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
     autoApprove: autoApprove, approveAll: approveAll,
+    photo: photo, decadeOf: decadeOf, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,
     MAX_PHOTO: MAX_PHOTO
   };
 })();
