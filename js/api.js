@@ -57,19 +57,28 @@ var Api = (function () {
   }
   function demoSave(st) { localStorage.setItem(DEMO_KEY, JSON.stringify(st)); }
 
+  // Made-up supporters for the Juniors board in demo mode (the real ones come from the "Juniors Board" tab)
+  var DEMO_DONORS = [
+    { name: 'Gary & Lyn Thompson', level: 'gold', year: '2027' }, { name: 'Illawarra Plumbing Co.', level: 'gold', year: '2027' },
+    { name: 'The Cole family', level: 'silver', year: '2027' }, { name: 'Brett Kowalski', level: 'silver', year: '2027' },
+    { name: 'Steve Morris', level: 'supporter', year: '2027' }, { name: 'Luke Harris', level: 'supporter', year: '2027' },
+    { name: 'Anonymous Longhorn', level: 'supporter', year: '2027' }
+  ];
+  function viewOf(st, admin) { var v = Core.view(st, admin); v.donors = DEMO_DONORS; return v; }
+
   // Same shape as the Apps Script handler in backend/Code.gs
   function demoHandle(req) {
     var pins = CONFIG.demoPins, isAdmin = req.pin === pins.admin, isMember = isAdmin || req.pin === pins.club;
     if (!isMember) return { ok: false, error: 'pin' };
     var st = demoLoad(), now = new Date().toISOString(), res = { ok: true, admin: isAdmin };
-    if (req.action === 'data') { res.data = Core.view(st, false); return res; }
+    if (req.action === 'data') { res.data = viewOf(st, false); return res; }
     if (req.action === 'submit') { res.ids = Core.addSubs(st, req.subs, now); res.auto = Core.autoApprove(st, res.ids, now); }
     else {
       if (!isAdmin) return { ok: false, error: 'admin' };
       if (req.action !== 'admin') res.result = Core.adminAction(st, req, now);
     }
     demoSave(st);
-    res.data = Core.view(st, isAdmin);
+    res.data = viewOf(st, isAdmin);
     return res;
   }
 

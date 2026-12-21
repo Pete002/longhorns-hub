@@ -142,8 +142,8 @@
       tile('#/add', '➕', 'Add to the tree', 'You, your senior, your freshers') +
       tile('#/join', '🤘', 'Join the Longhorns', '$30 for the year') +
       tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
-      tile('#/more', '📸', 'Got old photos?', 'The 70th archive is coming soon', true) +
-      tile('#/more', '🏛️', 'Valhalla', 'Club archive and kiosk, coming soon', true) +
+      tile('', '📸', 'Got old photos?', 'The 70th archive', SOON.archive) +
+      tile('', '🏛️', 'Valhalla', 'Club archive and kiosk', SOON.valhalla) +
       '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals' + (S.adminPin && d.pending ? ' (' + d.pending + ' waiting)' : '') + '</a>' +
       (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
     var q = $('#q');
@@ -154,6 +154,7 @@
       box.innerHTML = '<div class="card">' + (hits.length ? personList(hits) : '<p class="empty">Nobody by that name yet. <a href="#/add">Add them</a></p>') + '</div>';
     };
     void roots;
+    wireSoon(v);
     committeeBanner($('#cbanner'));
   }
   /* On a committee phone (admin PIN saved on this device), the home screen shows what is waiting,
@@ -192,8 +193,45 @@
     $$('[data-capprove]', box).forEach(function (b) { act(b, 'approve', 'Approved'); });
     $$('[data-creject]', box).forEach(function (b) { act(b, 'reject', 'Done'); });
   }
+  // soon = a short blurb. The tile then gets a yellow "Coming soon" ribbon and shows the blurb on hover (PC) or tap (phone).
   function tile(href, em, title, sub, soon) {
-    return '<a class="tile' + (soon ? ' soon' : '') + '" href="' + href + '"><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span></a>';
+    if (soon) return '<button type="button" class="tile soon" aria-label="' + esc(title) + ', coming soon">' +
+      '<span class="ribbon-clip"><span class="ribbon">Coming soon</span></span><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span>' +
+      '<span class="soon-blurb"><b>' + esc(title) + '</b>' + esc(soon) + '</span></button>';
+    return '<a class="tile" href="' + href + '"><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span></a>';
+  }
+  function wireSoon(v) {
+    $$('.tile.soon', v).forEach(function (t) {
+      t.onclick = function (e) {
+        e.stopPropagation();
+        var on = !t.classList.contains('show');
+        $$('.tile.soon.show', v).forEach(function (o) { o.classList.remove('show'); });
+        t.classList.toggle('show', on);
+      };
+    });
+    v.onclick = function () { $$('.tile.soon.show', v).forEach(function (o) { o.classList.remove('show'); }); }; // tap anywhere else to close
+  }
+  var SOON = {
+    archive: 'Upload old photos, team sheets, clippings and stories, and tag the people in them so they show up on each person\'s page. Opening for the 70th in 2027.',
+    valhalla: 'The tree and the photo archive on the clubhouse PC in Valhalla, with a slideshow of old photos running when nobody is using it.'
+  };
+
+  /* The Juniors supporters board, made to look like a timber honour board */
+  function juniorsBoard() {
+    var b = CONFIG.juniorsBoard, list = (st().donors || []);
+    var groups = [['gold', '★ Gold ★'], ['silver', 'Silver'], ['supporter', 'Supporters']];
+    var body = groups.map(function (g) {
+      var names = list.filter(function (d) { return d.level === g[0]; });
+      if (!names.length) return '';
+      return '<div class="hb-group hb-' + g[0] + '"><div class="hb-level">' + g[1] + '</div><ul>' +
+        names.map(function (d) { return '<li>' + esc(d.name) + '</li>'; }).join('') + '</ul></div>';
+    }).join('');
+    return '<div class="hboard"><div class="hb-inner">' +
+      '<div class="hb-club">Vikings Rugby Club</div><div class="hb-title">' + esc(b.title) + '</div><div class="hb-sub">' + esc(b.sub) + '</div>' +
+      '<div class="hb-rule"></div>' +
+      (body || '<p class="hb-empty">Your name could be first on the board</p>') +
+      '<div class="hb-rule"></div><div class="hb-foot">' + esc(b.thanks) + '</div></div></div>' +
+      '<p class="small muted" style="margin-top:8px">' + esc(b.levels) + ' Names go up once the treasurer has matched the donation. Want to stay anonymous? Put "anon" in the reference.</p>';
   }
   function personList(list) {
     return '<ul class="plist">' + list.map(function (p) {
@@ -654,11 +692,12 @@
     v.innerHTML = '<h1>Support the club</h1><p class="muted">2027 is the Vikings\' 70th year. Here is how you can help.</p>' +
       '<a class="card tile" href="#/join" style="display:block"><span class="em">🤘</span><b>Join or renew the Longhorns</b><span class="small muted">$30 for the year, or $50 clears everything</span></a>' +
       CONFIG.donate.map(function (d) {
-        return '<div class="card"><h2 style="margin-top:0">Donate to ' + esc(d.title) + '</h2><p>' + esc(d.text) + '</p>' +
+        return '<div class="card"' + (d.board ? ' id="juniors"' : '') + '><h2 style="margin-top:0">Donate to ' + esc(d.title) + '</h2><p>' + esc(d.text) + '</p>' +
+          (d.board ? juniorsBoard() + '<h3>How to donate</h3>' : '') +
           (d.bank ? bankBox(d.bank, d.reference) : '<p class="note">' + esc(d.todo) + '</p>') + '</div>';
       }).join('') +
-      '<div class="card tile soon"><span class="em">📸</span><b>Share old photos and stories</b><span class="small muted">The 70th archive is coming soon</span></div>';
-    wireCopy(v);
+      tile('', '📸', 'Share old photos and stories', 'The 70th archive', SOON.archive);
+    wireCopy(v); wireSoon(v);
   }
   function joinPage(v) {
     var j = CONFIG.join, me = S.me && P(S.me.id);
