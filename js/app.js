@@ -27,9 +27,25 @@
   function initials(name) { return String(name || '?').split(/\s+/).filter(Boolean).slice(0, 2).map(function (w) { return w[0]; }).join('').toUpperCase(); }
   function avatar(p, size) {
     var cls = 'avatar' + (size ? ' ' + size : '');
-    if (p && p.photo) return '<img class="' + cls + '" src="' + esc(p.photo) + '" alt="" loading="lazy">';
+    if (p && p.photo) return photoImg(p.photo, cls, initials(p.name));
     return '<span class="' + cls + '">' + esc(initials(p && p.name)) + '</span>';
   }
+  /* Photos live in Google Drive. iPhones don't always load Drive's "thumbnail" links, so use Google's direct
+     image link, fall back to the old link, and show initials (not a broken picture) if neither loads. */
+  function photoUrl(u) {
+    var m = /drive\.google\.com\/thumbnail\?id=([\w-]+)/.exec(String(u || ''));
+    return m ? 'https://lh3.googleusercontent.com/d/' + m[1] + '=w420' : u;
+  }
+  function photoImg(u, cls, ini) {
+    var main = photoUrl(u);
+    return '<img class="' + cls + '" src="' + esc(main) + '"' + (main !== u ? ' data-alt="' + esc(u) + '"' : '') +
+      (ini != null ? ' data-ini="' + esc(ini) + '"' : '') + ' referrerpolicy="no-referrer" alt="" onerror="LH_imgFail(this)">';
+  }
+  window.LH_imgFail = function (img) {
+    var alt = img.getAttribute('data-alt');
+    if (alt) { img.removeAttribute('data-alt'); img.src = alt; return; }
+    if (img.hasAttribute('data-ini')) { var s = document.createElement('span'); s.className = img.className; s.textContent = img.getAttribute('data-ini'); img.replaceWith(s); }
+  };
   function nickList(p) { return Core.nicks(p).map(function (n) { return '"' + esc(n) + '"'; }).join(', '); }
   function nick(p) { return Core.nicks(p).length ? ' <span class="nick">' + nickList(p) + '</span>' : ''; }
   // Tree label: first nickname leads, full name in brackets ("Walshy (Peter Walsh)"); just one name if that's all we have
@@ -591,7 +607,7 @@
       $('#f-blurb').value = aboutPerson.blurb || '';
       $('#f-deceased').checked = !!aboutPerson.deceased;
       $$('legend', v).forEach(function (l) { if (l.textContent === 'Profile (optional)') l.textContent = 'Details'; });
-      if (aboutPerson.photo) $('#f-prev').innerHTML = '<img class="thumb" src="' + esc(aboutPerson.photo) + '" alt=""><div class="small muted">Current photo. Pick a new one to replace it.</div>';
+      if (aboutPerson.photo) $('#f-prev').innerHTML = photoImg(aboutPerson.photo, 'thumb') + '<div class="small muted">Current photo. Pick a new one to replace it.</div>';
     }
     var who = wirePicker($('[data-key=who]', v), S.me, null, formNewPeople);
     var about = wirePicker($('[data-key=about]', v), aboutPerson ? { id: aboutPerson.id, name: aboutPerson.name } : null, null, formNewPeople);
@@ -838,7 +854,7 @@
     t.innerHTML = (easy > 1 ? '<button class="btn block good" id="approveall">✔ Approve all ' + easy + (easy < pending.length ? ' without a red warning' : '') + '</button>' : '') +
       (pending.length ? pending.map(function (s) {
       var isDispute = s.type === 'dispute';
-      return '<div class="card"><div>' + describe(d, s) + '</div>' + (s.data.photo ? '<img class="thumb" src="' + esc(s.data.photo) + '" alt="">' : '') +
+      return '<div class="card"><div>' + describe(d, s) + '</div>' + (s.data.photo ? photoImg(s.data.photo, 'thumb') : '') +
         '<div class="small muted" style="margin:6px 0">Sent by ' + esc(s.by) + ' · ' + esc(new Date(s.createdAt).toLocaleString()) + '</div>' +
         (s.flags || []).map(function (f) { return '<span class="flag ' + f.level + '">' + esc(f.text) + '</span>'; }).join('') +
         '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (isDispute ? 'Agree: take link out' : 'Approve') + '</button>' +
@@ -877,7 +893,7 @@
       '<label>Name</label><input id="e-name" type="text" value="' + esc(p.name) + '">' +
       '<label>Nickname(s), separated by commas, main one first</label><input id="e-nick" type="text" value="' + esc(p.nickname) + '">' +
       '<label>Blurb</label><textarea id="e-blurb">' + esc(p.blurb) + '</textarea>' +
-      '<label>Photo</label><div id="e-prev">' + (p.photo ? '<img class="thumb" src="' + esc(p.photo) + '" alt="">' : '<span class="muted small">No photo</span>') + '</div>' +
+      '<label>Photo</label><div id="e-prev">' + (p.photo ? photoImg(p.photo, 'thumb') : '<span class="muted small">No photo</span>') + '</div>' +
       '<div class="row"><input id="e-photo" type="file" accept="image/*">' + (p.photo ? '<button class="btn sm danger" id="e-nophoto" type="button">Remove photo</button>' : '') + '</div>' +
       '<label>Email</label><input id="e-email" type="email" value="' + esc(p.email) + '">' +
       '<label>Phone</label><input id="e-phone" type="tel" value="' + esc(p.phone) + '">' +
