@@ -802,9 +802,10 @@
   }
 
   /* ---------- Admin ---------- */
+  function sugName(sg) { var d = st(), p = Core.person(d, sg.value) || (Core.pendingPerson(d, sg.value) || {}).data; return p ? shortName(p) : (sg.name || '?'); }
   function sugText(d, sg) {
     var v = sg.value;
-    if (sg.kind === 'tag') return '<b>' + esc(shortName(Core.person(d, v) || (Core.pendingPerson(d, v) || {}).data || { name: '?' })) + '</b> is in it';
+    if (sg.kind === 'tag') return '<b>' + esc(sugName(sg)) + '</b> is in it' + (sg.name ? ' (new to the tree)' : '');
     if (sg.kind === 'year') return 'it was <b>' + esc(yearText(v)) + '</b>';
     if (sg.kind === 'album') return 'it belongs in <b>' + esc(v) + '</b>';
     return 'caption <b>"' + esc(v) + '"</b>';
@@ -1065,6 +1066,11 @@
     var at = order.indexOf(g.id), prevId = at > 0 ? order[at - 1] : '', nextId = at >= 0 && at < order.length - 1 ? order[at + 1] : '';
     var meTagged = S.me && (g.tags || []).indexOf(S.me.id) >= 0;
     var tagged = (g.tags || []).map(function (id) { var p = P(id); return p ? '<a href="#/p/' + id + '">' + esc(shortName(p)) + '</a>' : ''; }).filter(Boolean);
+    var sugTags = (g.suggestions || []).filter(function (sg) { return sg.kind === 'tag'; });
+    sugTags.forEach(function (sg) {
+      tagged.push('<button type="button" class="gtag-sug" data-tagsug="' + sg.id + '" title="Suggested by ' + esc(sg.by) + '. Tap if you know.">' +
+        esc(sugName(sg)) + '?</button>');
+    });
     if (g.others) tagged.push('and others');
     v.innerHTML = '<p class="row" style="justify-content:space-between"><a href="#/gallery">← The archive</a>' +
       (order.length > 1 && at >= 0 ? '<span class="small muted">' + (at + 1) + ' of ' + order.length + (window.matchMedia('(pointer:coarse)').matches ? ' · swipe for more' : '') + '</span>' : '') + '</p>' +
@@ -1074,7 +1080,8 @@
       (nextId ? '<button class="garrow next" id="gnext" aria-label="Next photo">›</button>' : '') + '</div>' +
       '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
       '<div class="small muted">' + [yearText(g.year), esc(g.album || '')].filter(Boolean).join(' · ') + '</div>' +
-      (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' : '<p class="small muted">Nobody tagged yet. Know who\'s in it? Tap "Tag someone / add info".</p>') +
+      (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' + (sugTags.length ? '<p class="small muted">Greyed-out names are suggestions. Tap one if you know whether it\'s right.</p>' : '') :
+        '<p class="small muted">Nobody tagged yet. Know who\'s in it? Tap "Tag someone / add info".</p>') +
       (g.story ? '<p>' + esc(g.story).replace(/\n/g, '<br>') + '</p>' : '') +
       '<p class="small muted">Shared by ' + esc(g.by) + '</p>' +
       (g.comments && g.comments.length ? '<div class="gcomments">' + g.comments.map(function (c) {
@@ -1105,6 +1112,25 @@
     };
     if ($('#gcopy')) $('#gcopy').onclick = function () { askAbout(g, 'copyreq'); };
     $('#ginfo').onclick = function () { addInfo(g); };
+    $$('[data-tagsug]', v).forEach(function (b) {
+      b.onclick = function () {
+        var sg = (g.suggestions || []).filter(function (x) { return x.id === b.dataset.tagsug; })[0]; if (!sg) return;
+        var meId = S.me && S.me.id, mine = sg.byId === meId;
+        modal('<h2>Is this ' + esc(sugName(sg)) + '?</h2><p class="small">Suggested by ' + esc(sg.by) + (sg.name ? ' (new to the tree)' : '') + '. ' +
+          (mine ? 'Waiting for another member to agree.' : 'Once another member agrees, the tag sticks' + (sg.name ? ' and they\'re added to the tree.' : '.')) + '</p>' +
+          '<div class="row" style="margin-top:12px">' + (mine ? '<button class="btn ghost" id="tno">Take my tag back</button>' :
+            '<button class="btn" id="tyes">✓ Yes, that\'s them</button><button class="btn ghost" id="tno">✗ Not them</button>') +
+          '<button class="btn ghost" id="cancel">Close</button></div>');
+        $('#cancel').onclick = closeModal;
+        var send = function (yes) {
+          closeModal();
+          if (!S.me) return toast('Pick who you are first (Home page)');
+          sendSubs([{ type: 'vote', by: S.me.name, byId: S.me.id, data: { photoId: g.id, sugId: sg.id, yes: yes } }], function () { toast(yes ? 'Thanks. Tag agreed.' : 'Thanks. Noted.', 3000); render(); });
+        };
+        if ($('#tyes')) $('#tyes').onclick = function () { send(true); };
+        $('#tno').onclick = function () { send(false); };
+      };
+    });
     $$('[data-vote]', v).forEach(function (b) {
       b.onclick = function () {
         if (!S.me) return toast('Pick who you are first (Home page)');
@@ -1139,7 +1165,7 @@
   }
   /* Suggestions waiting for a second member. The person who suggested it can take it back. */
   function sugBlock(g) {
-    var list = g.suggestions || []; if (!list.length) return '';
+    var list = (g.suggestions || []).filter(function (sg) { return sg.kind !== 'tag'; }); if (!list.length) return ''; // tags show in the "In it" line
     var meId = S.me && S.me.id;
     return '<div class="gsug"><h3>Waiting for a second</h3><p class="small muted">Someone thinks this is right. If you know, say so. Once another member agrees, it sticks.</p>' +
       list.map(function (sg) {
@@ -1175,7 +1201,7 @@
      seconds; tagging yourself and comments go straight in. New people still go to the committee. */
   function addInfo(g) {
     var box = modal('<h2>Tag someone / add info</h2>' +
-      '<p class="small">What you add shows as a suggestion. Once another member agrees, it sticks. Tagging yourself and comments show straight away. Someone new to the tree goes to the committee first.</p>' +
+      '<p class="small">What you add shows greyed out as a suggestion. Once another member agrees, it sticks. Someone not in the tree yet? Type their name and add them. Tagging yourself and comments show straight away.</p>' +
       whoBlock() + '<label>Who\'s in it?</label>' + tagsHtml() +
       '<label>When was it? ' + (g.year ? '(now says ' + esc(yearText(g.year)) + ')' : '') + '</label>' + yearPickers('') +
       '<label for="ialb">Album ' + (g.album ? '(now: ' + esc(g.album) + ')' : '') + '</label><select id="ialb"><option value="">' + (g.album ? 'Leave as is' : 'Not sure') + '</option>' +
@@ -1197,16 +1223,16 @@
       var extra = [], byId = resolveMe(me, extra), d = st();
       var isNew = function (id) { return !Core.person(d, id); }; // someone new to the tree (or just added on this phone)
       var newTags = t.tags.filter(isNew), oldTags = t.tags.filter(function (id) { return !isNew(id); });
-      extra = extra.concat(newTagPeople([newTags], me.name, byId));
-      var out = [], sug = function (kind, value) { out.push({ type: 'suggest', by: me.name, byId: byId, data: { photoId: g.id, kind: kind, value: value } }); };
+      var out = [], sug = function (kind, value, name) { var x = { photoId: g.id, kind: kind, value: value }; if (name) x.name = name; out.push({ type: 'suggest', by: me.name, byId: byId, data: x }); };
       oldTags.forEach(function (id) { sug('tag', id); });
+      newTags.forEach(function (id) { if (id !== byId) sug('tag', id, (tagNew[id] || {}).name); });
       if (y) sug('year', y); if (alb) sug('album', alb); if (cap) sug('caption', cap);
-      if (newTags.length || t.others || cmt) out.push({ type: 'photoinfo', by: me.name, byId: byId, data: { photoId: g.id, tags: newTags, others: t.others, comment: cmt } });
+      if (t.others || cmt) out.push({ type: 'photoinfo', by: me.name, byId: byId, data: { photoId: g.id, tags: [], others: t.others, comment: cmt } });
       var selfOnly = oldTags.length === 1 && oldTags[0] === byId && out.length === 1;
-      var toCommittee = newTags.length || t.others || !Core.person(d, byId);
+      var toCommittee = t.others || !Core.person(d, byId);
       sendSubs(extra.concat(out), function () {
-        toast(selfOnly ? 'You\'re tagged. Thanks!' : toCommittee ? 'Thanks! Anyone new goes to the committee first; the rest shows as a suggestion.' :
-          'Thanks! It shows as a suggestion until another member agrees.', 5000);
+        toast(selfOnly ? 'You\'re tagged. Thanks!' : toCommittee ? 'Thanks! The committee has a quick look first, as you\'re new to the tree.' :
+          'Thanks! It shows greyed out until another member agrees.', 5000);
         render();
       });
       closeModal();
@@ -1231,7 +1257,7 @@
       if (!v) return;
       if (v.isNew && allowNew === false) toast('Only people already in the tree can be tagged here.', 5000);
       else if (tags.indexOf(v.id) < 0) {
-        if (v.isNew) { tagNew[v.id] = v; toast(v.name + ' is new to the tree: they\'ll be added when the committee approves.', 5000); }
+        if (v.isNew) { tagNew[v.id] = v; toast(v.name + ' is new to the tree. They\'ll be added once the tag is agreed.', 5000); }
         tags.push(v.id);
       }
     }

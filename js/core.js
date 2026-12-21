@@ -40,7 +40,7 @@ var Core = (function () {
   function seniorLink(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].fresherId === id) return st.links[i]; return null; }
   function fresherLinks(st, id) { return st.links.filter(function (l) { return l.seniorId === id; }); }
   function pendingPerson(st, id) {
-    return st.subs.filter(function (s) { return s.type === 'person' && s.status === 'pending' && s.data.id === id; })[0] || null;
+    return (st.subs || []).filter(function (s) { return s.type === 'person' && s.status === 'pending' && s.data.id === id; })[0] || null;
   }
   // A person can have several nicknames, kept in one field separated by commas: "Walshy, Walsh"
   function nicks(p) { return String((p && p.nickname) || '').split(/\s*[,;/]\s*/).filter(Boolean); }
@@ -125,7 +125,7 @@ var Core = (function () {
       case 'suggest': // "I think that's Joe Blogs / 1984 / Tathra / ..." - sticks once another member seconds it
         c.photoId = cleanId(d.photoId, 'g'); c.kind = SUG_KINDS.indexOf(d.kind) >= 0 ? d.kind : '';
         if (!c.kind) throw new Error('Unknown kind of suggestion');
-        if (c.kind === 'tag') c.value = cleanId(d.value, 'p');
+        if (c.kind === 'tag') { c.value = cleanId(d.value, 'p'); if (d.name) c.name = str(d.name, 80); } // name: someone not in the tree yet
         else if (c.kind === 'year') c.value = cleanPhotoMeta({ year: d.value }).year;
         else if (c.kind === 'album') { c.value = str(d.value, 40); if (ALBUMS.indexOf(c.value) < 0) throw new Error('Pick an album from the list'); }
         else { c.value = str(d.value, 200); if (!c.value) throw new Error('Type the caption first'); }
@@ -205,10 +205,11 @@ var Core = (function () {
   function suggest(st, ph, s, now) {
     var d = s.data;
     if (current(ph, d.kind, d.value)) return; // already says that
-    if (d.kind === 'tag' && d.value === s.byId) { (ph.tags = ph.tags || []).push(d.value); return; } // tagging yourself
+    if (d.kind === 'tag' && d.value === s.byId && person(st, s.byId)) { (ph.tags = ph.tags || []).push(d.value); return; } // tagging yourself
+    if (d.kind === 'tag' && !person(st, d.value) && !pendingPerson(st, d.value) && !d.name) throw new Error('Unknown person');
     ph.suggestions = ph.suggestions || [];
     var sg = ph.suggestions.filter(function (x) { return x.kind === d.kind && String(x.value) === String(d.value); })[0];
-    if (!sg) { sg = { id: uid('x'), kind: d.kind, value: d.value, by: s.by, byId: s.byId, at: now, yes: [], no: [] }; ph.suggestions.push(sg); }
+    if (!sg) { sg = { id: uid('x'), kind: d.kind, value: d.value, by: s.by, byId: s.byId, at: now, yes: [], no: [] }; if (d.name && !person(st, d.value)) sg.name = d.name; ph.suggestions.push(sg); }
     castVote(sg, s.byId, true); settle(st, ph, sg, now);
   }
   function castVote(sg, who, yes) {
@@ -218,7 +219,16 @@ var Core = (function () {
   function settle(st, ph, sg, now) {
     var drop = function () { ph.suggestions = (ph.suggestions || []).filter(function (x) { return x !== sg; }); };
     if (sg.yes.length - sg.no.length >= 2) {
-      if (sg.kind === 'tag') { if ((ph.tags || []).indexOf(sg.value) < 0) (ph.tags = ph.tags || []).push(sg.value); }
+      if (sg.kind === 'tag') {
+        if (!person(st, sg.value)) { // someone new: seconding the tag adds them to the tree (the committee can fix it later)
+          try {
+            if (!pendingPerson(st, sg.value) && sg.name) addSubs(st, [{ type: 'person', by: sg.by, byId: sg.byId, data: { id: sg.value, name: sg.name } }], now);
+            if (pendingPerson(st, sg.value)) approve(st, pendingPerson(st, sg.value).id, now);
+          } catch (e) { /* fall through */ }
+          if (!person(st, sg.value)) { drop(); return; }
+        }
+        if ((ph.tags || []).indexOf(sg.value) < 0) (ph.tags = ph.tags || []).push(sg.value);
+      }
       else {
         ph[sg.kind] = sg.value;
         // the other ideas for the same thing (another year, another caption) are settled too
