@@ -216,22 +216,52 @@
     valhalla: 'The tree and the photo archive on the clubhouse PC in Valhalla, with a slideshow of old photos running when nobody is using it.'
   };
 
-  /* The Juniors supporters board, made to look like a timber honour board */
+  /* The Juniors board, set out like the real whiteboard in the clubhouse:
+     Vikings header, four ruled columns (Bronze / Silver / Gold / Other), plaques for engraved names,
+     marker-pen names for the rest. One board per year; earlier boards sit behind year buttons. */
+  function boardYears() {
+    var cur = CONFIG.juniorsBoard.current, ys = [cur];
+    (st().donors || []).forEach(function (d) { if (d.year && ys.indexOf(d.year) < 0) ys.push(d.year); });
+    return [cur].concat(ys.slice(1).sort(function (a, b) {
+      var na = +a || 0, nb = +b || 0; return nb - na; // newest first, words like "Earlier" last
+    }));
+  }
+  function boardFor(year) {
+    var b = CONFIG.juniorsBoard, list = (st().donors || []).filter(function (d) { return (d.year || b.current) === year; });
+    var cols = b.columns.map(function (c) { return list.filter(function (d) { return d.level === c[0]; }); });
+    var rows = Math.max(8, Math.max.apply(null, cols.map(function (c) { return c.length; })) + 2);
+    var cells = '';
+    for (var i = 0; i < rows; i++) {
+      cells += '<tr>' + cols.map(function (c) {
+        var d = c[i];
+        return '<td>' + (d ? (d.plaque ? '<span class="vb-plaque">' + esc(d.name) + '</span>' : '<span class="vb-pen">' + esc(d.name) + '</span>') : '') + '</td>';
+      }).join('') + '</tr>';
+    }
+    var label = /^\d{4}$/.test(year) ? year + ' season' : year + ' board';
+    return '<div class="vboard">' +
+      '<div class="vb-head"><span class="vb-vikings">VIKINGS</span><span class="vb-club">RUGBY CLUB</span>' +
+      '<span class="vb-logo"><img src="icons/logo.png" alt=""></span></div>' +
+      '<div class="vb-thanks">' + esc(b.thanks) + '</div>' +
+      '<table class="vb-grid"><thead><tr>' + b.columns.map(function (c) { return '<th>' + esc(c[1]) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + cells + '</tbody></table>' +
+      '<div class="vb-motto">' + esc(b.motto) + '</div>' +
+      '<div class="vb-year">' + esc(label) + '</div></div>';
+  }
   function juniorsBoard() {
-    var b = CONFIG.juniorsBoard, list = (st().donors || []);
-    var groups = [['gold', '★ Gold ★'], ['silver', 'Silver'], ['supporter', 'Supporters']];
-    var body = groups.map(function (g) {
-      var names = list.filter(function (d) { return d.level === g[0]; });
-      if (!names.length) return '';
-      return '<div class="hb-group hb-' + g[0] + '"><div class="hb-level">' + g[1] + '</div><ul>' +
-        names.map(function (d) { return '<li>' + esc(d.name) + '</li>'; }).join('') + '</ul></div>';
-    }).join('');
-    return '<div class="hboard"><div class="hb-inner">' +
-      '<div class="hb-club">Vikings Rugby Club</div><div class="hb-title">' + esc(b.title) + '</div><div class="hb-sub">' + esc(b.sub) + '</div>' +
-      '<div class="hb-rule"></div>' +
-      (body || '<p class="hb-empty">Your name could be first on the board</p>') +
-      '<div class="hb-rule"></div><div class="hb-foot">' + esc(b.thanks) + '</div></div></div>' +
-      '<p class="small muted" style="margin-top:8px">' + esc(b.levels) + ' Names go up once the treasurer has matched the donation. Want to stay anonymous? Put "anon" in the reference.</p>';
+    var b = CONFIG.juniorsBoard, ys = boardYears();
+    var pick = ys.length > 1 ? '<div class="vb-years">' + ys.map(function (y, i) {
+      return '<button type="button" class="vb-yr' + (i ? '' : ' on') + '" data-year="' + esc(y) + '">' + esc(/^\d{4}$/.test(y) ? y : y + ' board') + '</button>';
+    }).join('') + '</div>' : '';
+    return '<div id="vb-wrap">' + pick + '<div id="vb-board">' + boardFor(ys[0]) + '</div></div>' +
+      '<p class="small muted" style="margin-top:8px">' + esc(b.about) + ' Names go up once the treasurer has matched the donation. Want to stay off the board? Put "anon" in the reference.</p>';
+  }
+  function wireBoard(v) {
+    v.querySelectorAll('.vb-years .vb-yr').forEach(function (btn) {
+      btn.onclick = function () {
+        v.querySelectorAll('.vb-years .vb-yr').forEach(function (x) { x.classList.toggle('on', x === btn); });
+        v.querySelector('#vb-board').innerHTML = boardFor(btn.getAttribute('data-year'));
+      };
+    });
   }
   function personList(list) {
     return '<ul class="plist">' + list.map(function (p) {
@@ -697,7 +727,7 @@
           (d.bank ? bankBox(d.bank, d.reference) : '<p class="note">' + esc(d.todo) + '</p>') + '</div>';
       }).join('') +
       tile('', '📸', 'Share old photos and stories', 'The 70th archive', SOON.archive);
-    wireCopy(v); wireSoon(v);
+    wireCopy(v); wireSoon(v); wireBoard(v);
   }
   function joinPage(v) {
     var j = CONFIG.join, me = S.me && P(S.me.id);

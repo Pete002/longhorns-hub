@@ -59,10 +59,10 @@ var Api = (function () {
 
   // Made-up supporters for the Juniors board in demo mode (the real ones come from the "Juniors Board" tab)
   var DEMO_DONORS = [
-    { name: 'Gary & Lyn Thompson', level: 'gold', year: '2027' }, { name: 'Illawarra Plumbing Co.', level: 'gold', year: '2027' },
-    { name: 'The Cole family', level: 'silver', year: '2027' }, { name: 'Brett Kowalski', level: 'silver', year: '2027' },
-    { name: 'Steve Morris', level: 'supporter', year: '2027' }, { name: 'Luke Harris', level: 'supporter', year: '2027' },
-    { name: 'Anonymous Longhorn', level: 'supporter', year: '2027' }
+    { name: 'Gary Thompson', level: 'gold', year: '2027', plaque: true }, { name: 'Illawarra Plumbing Co.', level: 'gold', year: '2027' },
+    { name: 'Brett Kowalski', level: 'silver', year: '2027', plaque: true }, { name: 'Steve Morris', level: 'bronze', year: '2027' },
+    { name: 'Luke Harris', level: 'bronze', year: '2027' }, { name: 'Anonymous Longhorn', level: 'other', year: '2027' },
+    { name: 'Tom Cole', level: 'bronze', year: 'Earlier' }, { name: 'Dave Ryan', level: 'gold', year: 'Earlier' }
   ];
   function viewOf(st, admin) { var v = Core.view(st, admin); v.donors = DEMO_DONORS; return v; }
 
