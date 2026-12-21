@@ -1,6 +1,6 @@
 ﻿/* Offline support: keep a copy of the app on the device so it opens with no signal.
    Bump VERSION (and config.js version) whenever files change. List EVERY file the app needs in FILES. */
-const VERSION = 'longhorns-hub-0.3.1';
+const VERSION = 'longhorns-hub-0.3.2';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/config.js', 'js/core.js', 'js/api.js', 'js/app.js',
