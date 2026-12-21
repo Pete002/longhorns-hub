@@ -236,3 +236,13 @@ legend { font-weight: 700; color: var(--navy); padding: 0 6px; }
 .gsug-item:first-of-type { border-top: 0; }
 .gsug-item .row { gap: 6px; }
 .gtag-sug { background: none; border: 1px dashed currentColor; border-radius: 12px; padding: 1px 8px; color: #8a94a6; font: inherit; cursor: pointer; opacity: .85; }
+
+/* Add to the tree: one colour per person, so it's clear whose details go where */
+fieldset.fs-who  { border-left: 6px solid #9aa5b1; background: #f6f7f9; }
+fieldset.fs-subj { border-left: 6px solid #2f7fd1; background: #eef5fd; }
+fieldset.fs-sen  { border-left: 6px solid #2e9d5b; background: #edf8f1; }
+fieldset.fs-fre  { border-left: 6px solid #e08a1e; background: #fdf4e8; }
+fieldset.fs-subj legend { color: #1d5fa3; } fieldset.fs-sen legend { color: #1f7343; } fieldset.fs-fre legend { color: #a35f0c; }
+.fs-key { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 0 0 10px; }
+.fs-dot { display: inline-block; width: 12px; height: 12px; border-radius: 3px; margin-right: -6px; }
+.fs-dot.who { background: #9aa5b1; } .fs-dot.subj { background: #2f7fd1; } .fs-dot.sen { background: #2e9d5b; } .fs-dot.fre { background: #e08a1e; }
