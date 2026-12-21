@@ -1,4 +1,4 @@
-/* Talking to the backend. Live mode posts to the Google Apps Script web app.
+﻿/* Talking to the backend. Live mode posts to the Google Apps Script web app.
    Demo mode (CONFIG.apiUrl empty) runs the same Core rules against made-up data kept in this browser. */
 var Api = (function () {
   var DEMO_KEY = 'lh-demo-state';
@@ -62,7 +62,7 @@ var Api = (function () {
     { name: 'Gary Thompson', level: 'gold', year: '2027', plaque: true }, { name: 'Illawarra Plumbing Co.', level: 'gold', year: '2027' },
     { name: 'Brett Kowalski', level: 'silver', year: '2027', plaque: true }, { name: 'Steve Morris', level: 'bronze', year: '2027' },
     { name: 'Luke Harris', level: 'bronze', year: '2027' }, { name: 'Anonymous Longhorn', level: 'other', year: '2027' },
-    { name: 'Tom Cole', level: 'bronze', year: 'Earlier' }, { name: 'Dave Ryan', level: 'gold', year: 'Earlier' }
+    { name: 'Tom Cole', level: 'bronze', year: 'Before 2026' }, { name: 'Dave Ryan', level: 'gold', year: 'Before 2026' }
   ];
   function viewOf(st, admin) { var v = Core.view(st, admin); v.donors = DEMO_DONORS; return v; }
 
