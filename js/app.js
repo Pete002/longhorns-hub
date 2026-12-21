@@ -237,13 +237,12 @@
     for (var i = 0; i < rows; i++) {
       cells += '<tr>' + cols.map(function (c) {
         var d = c[i];
-        return '<td>' + (d ? '<span class="vb-plaque">' + esc(d.name) + '</span>' : '') + '</td>'; // every name as an engraved plaque, easy to read
+        return '<td>' + (d ? '<span class="vb-plaque">' + esc(d.name) + (d.amount ? ' <span class="vb-amt">($' + esc(String(d.amount)) + ')</span>' : '') + '</span>' : '') + '</td>'; // every name as an engraved plaque, easy to read
       }).join('') + '</tr>';
     }
     var grid = '<table class="vb-grid"><thead><tr>' + b.columns.map(function (c) { return '<th>' + esc(c[1]) + '</th>'; }).join('') +
       '</tr></thead><tbody>' + cells + '</tbody></table>';
-    if (past) return '<div class="vboard vb-past"><div class="vb-past-title">' + esc(yearLabel(year)) + '</div>' + grid + '</div>';
-    return '<div class="vboard">' +
+    return '<div class="vboard' + (past ? ' vb-past' : '') + '">' +
       '<div class="vb-head"><span class="vb-vikings">VIKINGS</span><span class="vb-club">RUGBY CLUB</span>' +
       '<span class="vb-logo"><img src="icons/logo.png" alt=""></span></div>' +
       '<div class="vb-thanks">' + esc(b.thanks) + '</div>' + grid +
