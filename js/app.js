@@ -221,7 +221,10 @@
      every name on an engraved-style plaque. The current year is the full board (with empty lines to fill);
      earlier boards sit underneath, smaller and only as long as their names, so nobody drops off. */
   function boardYears() {
-    var cur = CONFIG.juniorsBoard.current, ys = [cur];
+    // The main board is the newest season in the Sheet (so once 2028 names come in, 2027 moves underneath)
+    var cur = CONFIG.juniorsBoard.current;
+    (st().donors || []).forEach(function (d) { if (/^\d{4}$/.test(d.year) && +d.year > +cur) cur = d.year; });
+    var ys = [cur];
     (st().donors || []).forEach(function (d) { if (d.year && ys.indexOf(d.year) < 0) ys.push(d.year); });
     return [cur].concat(ys.slice(1).sort(function (a, b) {
       var na = +a || 0, nb = +b || 0; return nb - na; // newest first, words like "Before 2026" last
