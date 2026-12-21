@@ -180,6 +180,9 @@ var Core = (function () {
     var ids = [];
     cleaned.forEach(function (s) {
       if (st.subs.some(function (o) { return o.status === 'pending' && same(o, s); })) return;
+      // A photo batch the server already has (the phone missed the reply and sent it again) is ignored too,
+      // even after the committee has dealt with it
+      if (s.type === 'photos' && st.subs.some(function (o) { return o.type === 'photos' && o.data && o.data.batch === s.data.batch; })) return;
       if (s.type === 'photos') {
         var got = batchPhotos(st, s.data);
         if (!got.length) throw new Error('The photos did not arrive. Try again with signal.');

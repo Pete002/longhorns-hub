@@ -78,10 +78,14 @@
       S.data = res.data; store.set('lh-cache', S.data); render();
     } catch (e) { if (!quiet) toast('No signal - showing the last copy saved on this device'); }
   }
+  var flushing = false;
   async function flush() {
+    if (flushing) return; // one send at a time
     await Api.countPhotos();
     if (!Api.outbox().length && !Api.photosWaiting()) return;
-    var r = await Api.flush(S.pin);
+    flushing = true;
+    var r;
+    try { r = await Api.flush(S.pin); } finally { flushing = false; }
     updateChip();
     if (r.data) { S.data = r.data; store.set('lh-cache', S.data); S.admin = null; }
     var wait = r.sent - r.auto;
@@ -1273,6 +1277,13 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('online', function () { updateChip(); flush(); refresh(true); });
   window.addEventListener('offline', updateChip);
+  /* Coming back to the app (e.g. after checking email) finishes any sending and fetches the latest,
+     without having to close and reopen it. At most every 30 seconds. */
+  var lastBack = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden || !S.pin || !navigator.onLine || Date.now() - lastBack < 30000) return;
+    lastBack = Date.now(); flush().then(function () { refresh(true); updateChip(); });
+  });
   /* Updates: every time the app opens with signal it checks for a new version. If one arrives while the app is
      still opening (nobody has typed anything yet) it switches over by itself. Later on, a bar says
      "New version ready - tap to update" so nobody loses a half-filled form. */
