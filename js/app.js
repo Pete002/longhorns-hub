@@ -835,10 +835,15 @@
               '</div><button type="button" class="btn sm ghost" data-fixphoto="' + g.id + '">Fix</button></div>';
           }).join('') + '</div>';
       case 'untag': return 'Took their tag off a photo';
+      case 'photoinfo':
+        var gq = Core.photo(d, x.photoId) || {};
+        return '<b>Adds info to a photo</b> shared by ' + esc(gq.by || '?') + '<div class="ggrid"><div>' + thumbBox(gq, true) + '</div></div><div class="small">' +
+          [(x.tags || []).length ? 'In it: ' + x.tags.map(function (id) { return esc(shortName(Core.person(d, id))); }).join(', ') + (x.others ? ' and others' : '') : (x.others ? 'And others not in the tree' : ''),
+           x.year ? 'When: ' + esc(yearText(x.year)) : '', x.caption ? 'Caption: "' + esc(x.caption) + '"' : '', x.comment ? 'Comment: "' + esc(x.comment) + '"' : ''].filter(Boolean).join('<br>') + '</div>';
       case 'copyreq': case 'takedown':
         var gp = Core.photo(d, x.photoId) || {};
         return (s.type === 'copyreq' ? 'Asks for a <b>better copy</b> of a photo shared by ' : 'Asks to <b>remove</b> a photo shared by ') + esc(gp.by || '?') +
-          '<div>' + thumbBox(gp, true) + '</div>' + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
+          '<div class="ggrid"><div>' + thumbBox(gp, true) + '</div></div>' + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
     }
     return esc(s.type);
   }
@@ -1026,6 +1031,7 @@
         return true;
       });
       $('#gcount').textContent = list.length + ' of ' + all.length;
+      S.gOrder = list.map(function (g) { return g.id; }); // swiping on a photo follows what is shown here
       $('#ggrid').innerHTML = list.length ? list.slice(0, 120).map(function (g) { return thumbBox(g); }).join('') :
         '<p class="empty">' + (all.length ? 'Nothing matches that.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
       loadFiles($('#ggrid'));
@@ -1037,16 +1043,27 @@
   function photoPage(v, r) {
     var g = Core.photo(st(), r.id);
     if (!g) { v.innerHTML = '<p class="empty">That photo is not in the archive (or is still waiting for approval). <a href="#/gallery">Back to the archive</a></p>'; return; }
+    // Next / previous in the same order as the archive was showing (or the whole archive)
+    var order = S.gOrder && S.gOrder.indexOf(g.id) >= 0 ? S.gOrder : photos().map(function (x) { return x.id; });
+    var at = order.indexOf(g.id), prevId = at > 0 ? order[at - 1] : '', nextId = at >= 0 && at < order.length - 1 ? order[at + 1] : '';
     var meTagged = S.me && (g.tags || []).indexOf(S.me.id) >= 0;
     var tagged = (g.tags || []).map(function (id) { var p = P(id); return p ? '<a href="#/p/' + id + '">' + esc(shortName(p)) + '</a>' : ''; }).filter(Boolean);
     if (g.others) tagged.push('and others');
-    v.innerHTML = '<p><a href="#/gallery">← The archive</a></p><div class="card gbig">' +
+    v.innerHTML = '<p class="row" style="justify-content:space-between"><a href="#/gallery">← The archive</a>' +
+      (order.length > 1 && at >= 0 ? '<span class="small muted">' + (at + 1) + ' of ' + order.length + (window.matchMedia('(pointer:coarse)').matches ? ' · swipe for more' : '') + '</span>' : '') + '</p>' +
+      '<div class="card gbig"><div class="gnav" id="gnav">' +
       (g.kind === 'photo' ? '<img id="gimg" data-file="' + esc(g.thumbId) + '" alt="">' : '<div class="gicon big">' + (g.kind === 'pdf' ? '📄' : '🎬') + '</div>') +
+      (prevId ? '<button class="garrow prev" id="gprev" aria-label="Previous photo">‹</button>' : '') +
+      (nextId ? '<button class="garrow next" id="gnext" aria-label="Next photo">›</button>' : '') + '</div>' +
       '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
       '<div class="small muted">' + [yearText(g.year), esc(g.album || '')].filter(Boolean).join(' · ') + '</div>' +
-      (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' : '<p class="small muted">Nobody tagged yet.</p>') +
+      (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' : '<p class="small muted">Nobody tagged yet. Know who\'s in it? Tap "Tag someone / add info".</p>') +
       (g.story ? '<p>' + esc(g.story).replace(/\n/g, '<br>') + '</p>' : '') +
       '<p class="small muted">Shared by ' + esc(g.by) + '</p>' +
+      (g.comments && g.comments.length ? '<div class="gcomments">' + g.comments.map(function (c) {
+        return '<p><b>' + esc(c.by) + ':</b> ' + esc(c.text).replace(/\n/g, '<br>') + '</p>';
+      }).join('') + '</div>' : '') +
+      '<button class="btn" id="ginfo" style="width:100%;margin:8px 0">🏷 Tag someone / add info</button>' +
       '<div class="row">' +
       (g.kind === 'photo' ? '<button class="btn" id="gsave">Save to my phone</button>' : '') +
       (g.kind === 'pdf' ? '<button class="btn" id="gsave">Open the PDF</button>' : '') +
@@ -1069,6 +1086,19 @@
       saveFile(name, blob, g.kind === 'pdf' ? 'application/pdf' : 'image/jpeg');
     };
     if ($('#gcopy')) $('#gcopy').onclick = function () { askAbout(g, 'copyreq'); };
+    $('#ginfo').onclick = function () { addInfo(g); };
+    // Swipe left/right (phone) or the arrows / arrow keys (computer) to go through the photos.
+    // replace() so the Back button goes straight back to the archive, not through every photo.
+    function go(id) { if (id) { location.replace('#/photo/' + id); window.scrollTo(0, 0); } }
+    if ($('#gprev')) $('#gprev').onclick = function () { go(prevId); };
+    if ($('#gnext')) $('#gnext').onclick = function () { go(nextId); };
+    S.photoKeys = { prev: prevId, next: nextId, go: go };
+    var sx = 0, sy = 0, card = $('.gbig', v);
+    card.addEventListener('touchstart', function (e) { sx = e.touches[0].clientX; sy = e.touches[0].clientY; }, { passive: true });
+    card.addEventListener('touchend', function (e) {
+      var dx = e.changedTouches[0].clientX - sx, dy = e.changedTouches[0].clientY - sy;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? nextId : prevId);
+    }, { passive: true });
     $('#gremove').onclick = function () { askAbout(g, 'takedown'); };
     if ($('#guntag')) $('#guntag').onclick = function () {
       if (!confirm('Take your tag off this photo?')) return;
@@ -1094,6 +1124,36 @@
       var extra = [], byId = resolveMe(me, extra);
       sendSubs(extra.concat([{ type: type, by: me.name, byId: byId, data: { photoId: g.id, comment: $('#cmt').value } }]), function () {
         toast(copy ? 'Sent. We\'ve asked the person who shared it.' : 'Sent to the committee. Thanks.', 5000);
+      });
+      closeModal();
+    };
+  }
+
+  /* Anyone looking at a photo can say who is in it, when it was, add a caption or a memory.
+     Tagging yourself goes straight in; the rest goes to the committee. */
+  function addInfo(g) {
+    var box = modal('<h2>Tag someone / add info</h2>' +
+      '<p class="small">Tag people already in the tree. Tagging yourself shows straight away; everything else goes to the committee first.</p>' +
+      whoBlock() + '<label>Who\'s in it?</label>' + tagsHtml() +
+      (g.year && /^\d{4}$/.test(g.year) ? '' : '<label>When was it? ' + (g.year ? '(now says ' + esc(yearText(g.year)) + ')' : '') + '</label>' + yearPickers(g.year)) +
+      '<label for="icap">' + (g.caption ? 'A better caption? (now: "' + esc(g.caption) + '")' : 'Caption (optional)') + '</label><input type="text" id="icap" maxlength="200">' +
+      '<label for="icmt">Comment or memory (optional)</label><textarea id="icmt" maxlength="600" placeholder="e.g. This was the night Blommy lost his shoe"></textarea>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    var who = wirePicker($('.picker[data-key="who"]', box) || $('.picker', box), S.me);
+    var tg = wireTags($('.tagbox', box), [], false);
+    var yr = $('.y-dec', box) ? wireYear(box, g.year) : function () { return ''; };
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = who.get(); if (!me) return toast('Pick who you are first');
+      var t = tg.get(), y = yr(), cap = $('#icap').value.trim(), cmt = $('#icmt').value.trim();
+      t.tags = t.tags.filter(function (id) { return (g.tags || []).indexOf(id) < 0; });
+      if (y === g.year) y = '';
+      if (!t.tags.length && !t.others && !y && !cap && !cmt) return toast('Add a name, the year, a caption or a comment first');
+      var extra = [], byId = resolveMe(me, extra);
+      var selfOnly = t.tags.length === 1 && t.tags[0] === byId && !y && !cap && !cmt && !t.others;
+      sendSubs(extra.concat([{ type: 'photoinfo', by: me.name, byId: byId, data: { photoId: g.id, tags: t.tags, others: t.others, year: y, caption: cap, comment: cmt } }]), function () {
+        toast(selfOnly ? 'You\'re tagged. Thanks!' : 'Sent to the committee. It shows once they approve it. Thanks!', 5000);
+        render();
       });
       closeModal();
     };
@@ -1277,6 +1337,11 @@
   window.addEventListener('hashchange', render);
   window.addEventListener('online', function () { updateChip(); flush(); refresh(true); });
   window.addEventListener('offline', updateChip);
+  document.addEventListener('keydown', function (e) {
+    if (!/^#\/photo\//.test(location.hash) || !S.photoKeys || !$('#modal').hidden || /INPUT|TEXTAREA|SELECT/.test((e.target || {}).tagName)) return;
+    if (e.key === 'ArrowLeft') S.photoKeys.go(S.photoKeys.prev);
+    if (e.key === 'ArrowRight') S.photoKeys.go(S.photoKeys.next);
+  });
   /* Coming back to the app (e.g. after checking email) finishes any sending and fetches the latest,
      without having to close and reopen it. At most every 30 seconds. */
   var lastBack = 0;

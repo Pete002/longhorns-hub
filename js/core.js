@@ -6,7 +6,7 @@
      link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
      sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
 var Core = (function () {
-  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown'];
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
   var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
@@ -122,6 +122,13 @@ var Core = (function () {
         c.juniorsOk = true; break;
       case 'untag': c.photoId = cleanId(d.photoId, 'g'); c.personId = cleanId(d.personId, 'p'); break;
       case 'copyreq': case 'takedown': c.photoId = cleanId(d.photoId, 'g'); c.comment = str(d.comment, 300); break;
+      case 'photoinfo': // someone viewing a photo adds people, a caption, the year or a memory
+        c.photoId = cleanId(d.photoId, 'g');
+        cleanPhotoMeta({ tags: d.tags || [], year: d.year || undefined, caption: d.caption || undefined }, c);
+        if (d.others) c.others = true;
+        c.comment = str(d.comment, 600);
+        if (!c.tags.length && !c.year && !c.caption && !c.comment && !c.others) throw new Error('Add a name, the year, a caption or a comment first');
+        break;
     }
     if (TYPES.indexOf(raw.type) >= 7 && !raw.byId) throw new Error('Pick who you are first');
     return { type: raw.type, by: str(raw.by, 80) || 'Someone', byId: raw.byId ? cleanId(raw.byId, 'p') : '', data: c };
@@ -189,7 +196,7 @@ var Core = (function () {
         s.data.ids = got.map(function (p) { return p.id; });
         got.forEach(function (p) { if (p.status === 'sending') p.status = 'pending'; });
       }
-      if (['untag', 'copyreq', 'takedown'].indexOf(s.type) >= 0 && !photo(st, s.data.photoId)) throw new Error('That photo is no longer there');
+      if (['untag', 'copyreq', 'takedown', 'photoinfo'].indexOf(s.type) >= 0 && !photo(st, s.data.photoId)) throw new Error('That photo is no longer there');
       s.id = uid('s'); s.status = 'pending'; s.createdAt = now; st.subs.push(s); ids.push(s.id);
     });
     return ids;
@@ -241,7 +248,14 @@ var Core = (function () {
     if (s.type === 'photos') add('amber', 'Check there are no recognisable current juniors (under 18)');
     if (s.type === 'copyreq') add('info', 'Ask the person who shared it for the original, then tap Done');
     if (s.type === 'takedown') add('amber', 'Agreeing takes it out of the app. The file moves to the Removed folder in Drive.');
-    if (['untag', 'copyreq', 'takedown'].indexOf(s.type) >= 0 && !photo(st, d.photoId)) add('red', 'That photo is no longer there');
+    if (['untag', 'copyreq', 'takedown', 'photoinfo'].indexOf(s.type) >= 0 && !photo(st, d.photoId)) add('red', 'That photo is no longer there');
+    if (s.type === 'photoinfo') {
+      var gi = photo(st, d.photoId) || {};
+      (d.tags || []).forEach(function (id) { if (!person(st, id)) add('red', 'Tags a person who is no longer in the tree'); });
+      if (d.caption && gi.caption && d.caption !== gi.caption) add('amber', 'Replaces the caption "' + gi.caption + '"');
+      if (d.year && gi.year && d.year !== gi.year) add('info', 'Changes the year from ' + gi.year + ' to ' + d.year);
+      if (d.comment) add('info', 'The comment shows under the photo once approved');
+    }
     return f;
   }
 
@@ -312,6 +326,14 @@ var Core = (function () {
         ph = photo(st, d.photoId); if (ph) ph.tags = (ph.tags || []).filter(function (x) { return x !== d.personId; });
         break;
       case 'copyreq': break; // the committee asks the person who shared it
+      case 'photoinfo':
+        ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
+        (d.tags || []).forEach(function (id) { if (person(st, id) && (ph.tags || []).indexOf(id) < 0) (ph.tags = ph.tags || []).push(id); });
+        if (d.others) ph.others = true;
+        if (d.year) ph.year = d.year;
+        if (d.caption) ph.caption = d.caption;
+        if (d.comment) (ph.comments = ph.comments || []).push({ by: s.by, byId: s.byId, text: d.comment, at: now });
+        break;
       case 'takedown':
         ph = photo(st, d.photoId); if (ph) { ph.status = 'removed'; ph.reviewedAt = now; }
         break;
@@ -341,6 +363,8 @@ var Core = (function () {
       if (s.type === 'person') safe = d.id === s.byId && !d.photo && !hasLevel(st, s, 'amber') && !hasLevel(st, s, 'red');
       else if (s.type === 'profile') safe = d.personId === s.byId && !d.photo && !!person(st, d.personId);
       else if (s.type === 'confirm') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
+      else if (s.type === 'photoinfo') // just tagging yourself in it
+        safe = !!photo(st, d.photoId) && (d.tags || []).length === 1 && d.tags[0] === s.byId && !d.year && !d.caption && !d.comment && !d.others;
       else if (s.type === 'untag') { var g = photo(st, d.photoId); safe = !!g && s.byId === d.personId && (g.tags || []).indexOf(d.personId) >= 0; }
       if (!safe) return;
       try { approve(st, id, now); s.auto = true; done.push(id); } catch (e) { /* leave it for the committee */ }
