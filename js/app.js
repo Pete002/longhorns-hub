@@ -32,7 +32,12 @@
   }
   function nickList(p) { return Core.nicks(p).map(function (n) { return '"' + esc(n) + '"'; }).join(', '); }
   function nick(p) { return Core.nicks(p).length ? ' <span class="nick">' + nickList(p) + '</span>' : ''; }
-  function shortName(p) { return p ? (Core.nicks(p)[0] || p.name) : '?'; } // first nickname for the tree
+  // Tree label: first nickname leads, full name in brackets ("Walshy (Peter Walsh)"); just one name if that's all we have
+  function shortName(p) {
+    if (!p) return '?';
+    var n = Core.nicks(p)[0];
+    return n && Core.norm(n) !== Core.norm(p.name) ? n + ' (' + p.name + ')' : p.name;
+  }
   function memBadge(p) { return p && p.deceased ? ' <span class="badge mem">In Memoriam</span>' : ''; }
   function linkBadge(l) {
     return l.confirmed ? '<span class="badge ok">✔ Confirmed</span>' : '<span class="badge others">Added by ' + esc(l.addedBy || 'others') + '</span>';
@@ -351,7 +356,7 @@
       full.hidden = !(val && val.isNew && !val.sent);
       var you = fullInput.dataset.who === '1';
       fullInput.placeholder = typedFull(val)
-        ? (you ? 'Your nickname(s), if any (optional)' : 'Their nickname(s), if you know (optional)')
+        ? (you ? 'Your nickname(s), main one first (optional)' : 'Their nickname(s), main one first (optional)')
         : (you ? 'Your full name, if you typed a nickname (optional)' : 'Their full name, if you know it (optional)');
       fullInput.value = val ? (typedFull(val) ? (val.extraNick || '') : (val.fullName || '')) : '';
       if (onChange) onChange(val);
@@ -453,7 +458,7 @@
       '<button type="button" class="btn sm ghost" id="add-fresher" style="margin-top:10px">+ Add a fresher</button></div></fieldset>' +
       '<fieldset><legend>Profile (optional)</legend>' +
       '<label for="f-nick">Nickname(s)</label><input id="f-nick" type="text" placeholder="e.g. Walshy, Pistol">' +
-      '<p class="small muted">Got more than one? Separate them with commas.</p>' +
+      '<p class="small muted">Got more than one? Separate them with commas. Put the main one first: it\'s the one shown in the tree.</p>' +
       '<label for="f-blurb">A bit about them</label><textarea id="f-blurb" placeholder="Position, years played, best story..."></textarea>' +
       '<label>Photo</label><input id="f-photo" type="file" accept="image/*"><div id="f-prev"></div>' +
       '<label class="check" id="consent-row" hidden><input id="f-consent" type="checkbox"> This photo is of me, or I have their OK to share it</label>' +
@@ -728,7 +733,7 @@
     var linkRow = function (l, label) { return '<div class="row" style="justify-content:space-between;padding:4px 0"><span>' + label + '</span><button class="btn sm danger" data-dellink="' + l.id + '">Take out</button></div>'; };
     var box = modal('<h2>Edit ' + esc(p.name) + '</h2>' +
       '<label>Name</label><input id="e-name" type="text" value="' + esc(p.name) + '">' +
-      '<label>Nickname(s), separated by commas</label><input id="e-nick" type="text" value="' + esc(p.nickname) + '">' +
+      '<label>Nickname(s), separated by commas, main one first</label><input id="e-nick" type="text" value="' + esc(p.nickname) + '">' +
       '<label>Blurb</label><textarea id="e-blurb">' + esc(p.blurb) + '</textarea>' +
       '<label>Photo</label><div id="e-prev">' + (p.photo ? '<img class="thumb" src="' + esc(p.photo) + '" alt="">' : '<span class="muted small">No photo</span>') + '</div>' +
       '<div class="row"><input id="e-photo" type="file" accept="image/*">' + (p.photo ? '<button class="btn sm danger" id="e-nophoto" type="button">Remove photo</button>' : '') + '</div>' +
