@@ -1,6 +1,6 @@
 /* Offline support: keep a copy of the app on the device so it opens with no signal.
    Bump VERSION (and config.js version) whenever files change. List EVERY file the app needs in FILES. */
-const VERSION = 'longhorns-hub-0.2.6';
+const VERSION = 'longhorns-hub-0.3.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/config.js', 'js/core.js', 'js/api.js', 'js/app.js',
@@ -8,7 +8,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
+  // cache: 'reload' skips the browser's own cache so a new version gets the new files, not old copies
+  e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
