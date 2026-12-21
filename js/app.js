@@ -337,8 +337,7 @@
     var sl = Core.seniorLink(d, p.id), fl = Core.fresherLinks(d, p.id).sort(byYear);
     var chain = [], cur = sl, guard = 0;
     while (cur && guard++ < 60) { chain.unshift(cur.seniorId); cur = Core.seniorLink(d, cur.seniorId); }
-    var contact = (p.email || p.phone) ? '<div class="note">' + (p.phone ? '📞 <a href="tel:' + esc(p.phone.replace(/\s/g, '')) + '">' + esc(p.phone) + '</a><br>' : '') +
-      (p.email ? '✉️ <a href="mailto:' + esc(p.email) + '">' + esc(p.email) + '</a>' : '') + '</div>' : '';
+    var contact = ''; // contact details are no longer shown in the app (they live in the membership register)
     function relRow(l, otherId, role) {
       var o = P(otherId);
       return '<div class="rel">' + avatar(o) + '<div class="who"><a href="#/p/' + otherId + '">' + esc(o ? o.name : '?') + '</a>' + nick(o) + memBadge(o) +
@@ -411,7 +410,8 @@
     var l = Core.link(st(), linkId); if (!l) return;
     var box = modal('<h2>Something not right?</h2><p><b>' + esc(linkText(l)) + '</b></p>' + whoBlock() +
       '<label for="cmt">What is wrong?</label><textarea id="cmt" placeholder="e.g. My senior was actually Thommo, in 1994"></textarea>' +
-      '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send to the committee</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+      '<p class="small muted">If you\'re the senior or the fresher, the link comes out straight away. Otherwise the committee checks it first.</p>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>');
     var who = wirePicker($('.picker', box), S.me);
     $('#cancel').onclick = closeModal;
     $('#ok').onclick = function () {
@@ -423,7 +423,7 @@
     };
   }
   function removeMe(p) {
-    var box = modal('<h2>Remove details</h2><p>This asks the committee to remove the photo, blurb, nickname and contact details for <b>' + esc(p.name) + '</b>. ' +
+    var box = modal('<h2>Remove details</h2><p>This asks the committee to remove the photo, blurb and nickname for <b>' + esc(p.name) + '</b>. ' +
       'Their name stays in the tree so their freshers are not left without a senior.</p>' + whoBlock() +
       '<label for="cmt">Anything to add? (optional)</label><textarea id="cmt"></textarea>' +
       '<div class="row" style="margin-top:12px"><button class="btn danger" id="ok">Ask to remove</button><button class="btn ghost" id="cancel">Cancel</button></div>');
@@ -568,40 +568,36 @@
     var fix = !!aboutPerson, fixSelf = fix && S.me && S.me.id === aboutPerson.id;
     v.innerHTML = (fix
       ? '<h1>Fix details: ' + esc(shortName(aboutPerson)) + '</h1><p class="muted">Change what needs changing and tap Send. ' +
-        (fixSelf ? 'Changes to your own details go straight in.' : 'The committee checks it before it shows.') + '</p>'
-      : '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. The committee checks everything before it goes in the tree.</p>') +
-      '<fieldset><legend>You</legend><label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname') +
+        (fixSelf ? 'Changes to your own details go straight in.' : 'The committee checks changes to someone else\'s details before they show.') + '</p>'
+      : '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. It goes straight into the tree. Only photos wait for the committee.</p>' +
+        '<div class="fs-key small"><span class="fs-dot who"></span>You (sending this) <span class="fs-dot subj"></span>The person it\'s about <span class="fs-dot sen"></span>Senior <span class="fs-dot fre"></span>Freshers</div>') +
+      '<fieldset class="fs-who"><legend>You (the one sending this)</legend><label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname') +
       '<p class="small muted">So we can show who added what, for example "Added by Walshy".</p></fieldset>' +
-      '<fieldset><legend>Who is this about?</legend>' +
+      '<fieldset class="fs-subj"><legend>Who is this about?</legend>' +
       '<label class="check"><input type="radio" name="about" value="me" ' + (aboutPerson ? '' : 'checked') + '> Me</label>' +
       '<label class="check"><input type="radio" name="about" value="other" ' + (aboutPerson ? 'checked' : '') + '> Someone else (for example an old member)</label>' +
       '<div id="about-other" hidden>' + pickerHtml('about', 'Their name or nickname') + '</div></fieldset>' +
-      '<fieldset><legend id="lg-senior">Senior</legend><p class="small muted">Everyone has only one senior.</p>' +
+      '<fieldset class="fs-subj" id="fs-prof"><legend id="lg-prof">Profile (optional)</legend>' +
+      '<label for="f-nick">Nickname(s)</label><input id="f-nick" type="text" placeholder="e.g. Walshy, Pistol">' +
+      '<p class="small muted">Got more than one? Separate them with commas. Put the main one first: it\'s the one shown in the tree.</p>' +
+      '<label for="f-blurb">A bit about them</label><textarea id="f-blurb" placeholder="Position, years played, best story..."></textarea>' +
+      '<label>Photo</label><input id="f-photo" type="file" accept="image/*"><div id="f-prev"></div>' +
+      '<p class="small muted">A photo waits for the committee to have a look.</p>' +
+      '<label class="check" id="consent-row" hidden><input id="f-consent" type="checkbox"> This photo is of them, or I have their OK to share it</label>' +
+      '<label class="check" id="deceased-row" hidden><input id="f-deceased" type="checkbox"> They have passed away (shows an In Memoriam badge)</label>' +
+      '</fieldset>' +
+      '<fieldset class="fs-sen"><legend id="lg-senior">Senior</legend><p class="small muted">Everyone has only one senior.</p>' +
       '<select id="s-state"><option value="">I know who (pick below)</option><option value="looking">No senior yet: looking for one</option>' +
       '<option value="unknown">Not sure who it was: an orphan</option><option value="skip">Skip this for now</option></select>' +
       '<div id="senior-pick"><label>Senior</label>' + pickerHtml('senior', 'Senior\'s name or nickname') +
       '<div class="grid2"><div><label for="s-year">Year</label><input id="s-year" type="text" inputmode="numeric" placeholder="e.g. 1994 or not sure"></div>' +
       '<div><label for="s-note">Note</label><input id="s-note" type="text" placeholder="optional"></div></div></div></fieldset>' +
-      '<fieldset><legend id="lg-freshers">Freshers</legend>' +
+      '<fieldset class="fs-fre"><legend id="lg-freshers">Freshers</legend>' +
       '<select id="fr-state"><option value="">Has freshers (add below)</option><option value="none">No freshers yet</option>' +
       '<option value="open">No freshers yet: keen to take one</option><option value="skip">Skip this for now</option></select>' +
       '<div id="fresher-pick"><div id="freshers"></div>' +
       '<button type="button" class="btn sm ghost" id="add-fresher" style="margin-top:10px">+ Add a fresher</button></div></fieldset>' +
-      '<fieldset><legend>Profile (optional)</legend>' +
-      '<label for="f-nick">Nickname(s)</label><input id="f-nick" type="text" placeholder="e.g. Walshy, Pistol">' +
-      '<p class="small muted">Got more than one? Separate them with commas. Put the main one first: it\'s the one shown in the tree.</p>' +
-      '<label for="f-blurb">A bit about them</label><textarea id="f-blurb" placeholder="Position, years played, best story..."></textarea>' +
-      '<label>Photo</label><input id="f-photo" type="file" accept="image/*"><div id="f-prev"></div>' +
-      '<label class="check" id="consent-row" hidden><input id="f-consent" type="checkbox"> This photo is of me, or I have their OK to share it</label>' +
-      '<label class="check" id="deceased-row" hidden><input id="f-deceased" type="checkbox"> They have passed away (shows an In Memoriam badge)</label>' +
-      '<div id="contact">' +
-      '<label for="f-email">Email</label><input id="f-email" type="email" autocomplete="email">' +
-      '<label for="f-phone">Phone</label><input id="f-phone" type="tel" autocomplete="tel">' +
-      '<div class="note">Optional. Your email and phone are recorded in the <b>Longhorns register</b> so the committee can reach you. ' +
-      'They are <b>not shown in the app</b> unless you tick the box below.</div>' +
-      '<label class="check"><input id="f-show" type="checkbox"> Show my email and phone to other members</label></div>' +
-      '</fieldset>' +
-      '<button class="btn block" id="send">' + (fix ? 'Send' : 'Send to the committee') + '</button>';
+      '<button class="btn block" id="send">Send</button>';
 
     var photo = '';
     if (fix) {
@@ -612,7 +608,7 @@
       $('#f-nick').value = aboutPerson.nickname || '';
       $('#f-blurb').value = aboutPerson.blurb || '';
       $('#f-deceased').checked = !!aboutPerson.deceased;
-      $$('legend', v).forEach(function (l) { if (l.textContent === 'Profile (optional)') l.textContent = 'Details'; });
+
       if (aboutPerson.photo) $('#f-prev').innerHTML = photoImg(aboutPerson.photo, 'thumb') + '<div class="small muted">Current photo. Pick a new one to replace it.</div>';
     }
     var who = wirePicker($('[data-key=who]', v), S.me, null, formNewPeople);
@@ -632,15 +628,20 @@
     }
     addFresherRow();
     $('#add-fresher').onclick = addFresherRow;
+    // Each heading says whose details it is, by name, so nobody fills in their fresher's details as their own
     function aboutMode() {
       var other = $('input[name=about]:checked', v).value === 'other';
       $('#about-other').hidden = !other;
-      $('#contact').hidden = other;          // only people can add their own contact details
       $('#deceased-row').hidden = !other;
-      $('#lg-senior').textContent = other ? 'Their senior' : 'My senior';
-      $('#lg-freshers').textContent = other ? 'Their freshers' : 'My freshers';
+      var p = other ? about.peek() : who.peek(), nm = p ? (p.isNew ? p.name : shortName(P(p.id) || p)) : '';
+      var whose = other ? (nm ? nm + '\'s' : 'Their') : 'My';
+      $('#lg-prof').textContent = fix ? 'Details: ' + (nm || 'them') : (other ? (nm ? 'About ' + nm : 'About them') : 'About me' + (nm ? ' (' + nm + ')' : '')) + ' (optional)';
+      $('#lg-senior').textContent = whose + ' senior' + (other || !nm ? '' : ' (' + nm + '\'s)');
+      $('#lg-freshers').textContent = whose + ' freshers' + (other || !nm ? '' : ' (' + nm + '\'s)');
     }
     $$('input[name=about]', v).forEach(function (x) { x.onchange = aboutMode; });
+    $$('.pick-input', v).forEach(function (x) { x.addEventListener('input', function () { setTimeout(aboutMode, 0); }); x.addEventListener('blur', function () { setTimeout(aboutMode, 50); }); });
+    v.addEventListener('click', function () { setTimeout(aboutMode, 50); });
     if (fixSelf) $('input[name=about][value=me]', v).checked = true; // fixing your own page: your contact boxes show too
     aboutMode();
     $('#s-state').onchange = function () { var known = !$('#s-state').value; $('#senior-pick').hidden = !known; if (!known) senior.set(null); };
@@ -689,12 +690,7 @@
       if (ss === 'looking' || ss === 'unknown') prof.seniorState = ss;
       if (fs === 'none' || fs === 'open') prof.freshersState = fs;
       var noFreshers = !!fs;
-      if (!other) {
-        var em = $('#f-email').value.trim(), ph = $('#f-phone').value.trim();
-        if (em) prof.email = em;
-        if (ph) prof.phone = ph;
-        if ((em || ph)) prof.showContact = $('#f-show').checked;
-      }
+
       var hasProf = Object.keys(prof).length > 0;
       var sp = senior.get();
       if (noFreshers) fresherPicks.forEach(function (f) { f.pick.set(null); });
@@ -720,8 +716,9 @@
       var btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…'; // one tap is enough
       sendSubs(real, function () {
         v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
-          (fix ? '<p>Sent. ' + (fixSelf ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
-            : '<p>' + n + ' item' + (n > 1 ? 's' : '') + ' sent to the committee. They show in the tree once approved.</p>') +
+          (fix ? '<p>Sent. ' + (fixSelf && !photo ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
+            : '<p>Sent. It shows in the tree straight away' + (photo ? ', and the photo once the committee has had a look' : '') +
+              '. If a name looks like someone already in the tree, the committee checks it first.</p>') +
           '<a class="btn block" href="#/add">Add more</a><a class="btn block ghost" href="#/tree">See the tree</a></div>';
       });
     };
@@ -820,7 +817,7 @@
       if (x.blurb) bits.push('Blurb: ' + esc(x.blurb));
       if (x.email) bits.push('Email: ' + esc(x.email));
       if (x.phone) bits.push('Phone: ' + esc(x.phone));
-      if (x.email || x.phone) bits.push(x.showContact ? 'Happy to show contact details' : 'Contact details private');
+
       if (x.deceased) bits.push('Passed away');
       if (x.seniorState) bits.push(x.seniorState === 'looking' ? 'No senior yet: looking for one' : 'Orphan: not sure who their senior was');
       if (x.freshersState) bits.push(x.freshersState === 'open' ? 'No freshers yet: keen to take one' : 'No freshers yet');
@@ -925,7 +922,7 @@
       var q = $('#aq').value, list = d.people.filter(function (p) { return matches(p, q); }).sort(byName);
       $('#alist').innerHTML = '<p class="small muted">' + list.length + ' people. Tap to edit.</p><ul class="plist">' + list.map(function (p) {
         return '<li><a href="#" data-edit="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + nick(p) + memBadge(p) +
-          ((p.email || p.phone) ? ' <span class="badge">' + (p.showContact ? 'contact shown' : 'contact private') + '</span>' : '') + '</span></a></li>';
+          ((p.email || p.phone) ? ' <span class="badge">in register</span>' : '') + '</span></a></li>';
       }).join('') + '</ul>';
       $$('[data-edit]', t).forEach(function (a) { a.onclick = function (e) { e.preventDefault(); editPerson(a.dataset.edit); }; });
     }
@@ -944,7 +941,7 @@
       '<div class="row"><input id="e-photo" type="file" accept="image/*">' + (p.photo ? '<button class="btn sm danger" id="e-nophoto" type="button">Remove photo</button>' : '') + '</div>' +
       '<label>Email</label><input id="e-email" type="email" value="' + esc(p.email) + '">' +
       '<label>Phone</label><input id="e-phone" type="tel" value="' + esc(p.phone) + '">' +
-      '<label class="check"><input id="e-show" type="checkbox" ' + (p.showContact ? 'checked' : '') + '> Show contact details to members</label>' +
+      '<p class="small muted">From the membership register. Never shown to members.</p>' +
       '<label class="check"><input id="e-dec" type="checkbox" ' + (p.deceased ? 'checked' : '') + '> In Memoriam</label>' +
       '<label>Senior status (when none is recorded)</label><select id="e-ss">' + opts([['', 'Not said'], ['looking', 'Looking for a senior'], ['unknown', 'Orphan: not sure who']], p.seniorState) + '</select>' +
       '<label>Fresher status (when none are recorded)</label><select id="e-fs">' + opts([['', 'Not said'], ['none', 'No freshers yet'], ['open', 'Keen to take a fresher']], p.freshersState) + '</select>' +
@@ -961,7 +958,7 @@
     });
     $('#e-save', box).onclick = async function () {
       var f = { name: $('#e-name', box).value, nickname: $('#e-nick', box).value, blurb: $('#e-blurb', box).value, email: $('#e-email', box).value,
-        phone: $('#e-phone', box).value, showContact: $('#e-show', box).checked, deceased: $('#e-dec', box).checked,
+        phone: $('#e-phone', box).value, showContact: false, deceased: $('#e-dec', box).checked,
         seniorState: $('#e-ss', box).value, freshersState: $('#e-fs', box).value };
       if (newPhoto !== undefined) f.photo = newPhoto;
       if (await adminCall({ action: 'editPerson', id: id, fields: f })) { toast('Saved'); closeModal(); render(); }

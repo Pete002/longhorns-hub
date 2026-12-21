@@ -92,6 +92,8 @@ var Core = (function () {
     if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw new Error('Email does not look right: ' + c.email);
     return c;
   }
+  // Email and phone come only through the membership form (the treasurer's register), never from the tree
+  function noContact(c) { delete c.email; delete c.phone; delete c.showContact; return c; }
   function cleanId(v, prefix) {
     var s = str(v, 40);
     if (!new RegExp('^' + prefix + '_[a-z0-9]+$').test(s)) throw new Error('Bad id');
@@ -102,8 +104,8 @@ var Core = (function () {
     if (TYPES.indexOf(raw.type) < 0) throw new Error('Unknown kind of submission');
     var d = raw.data || {}, c = {};
     switch (raw.type) {
-      case 'person': c.id = cleanId(d.id, 'p'); cleanProfile(d, c); if (!c.name) throw new Error('A name is needed'); break;
-      case 'profile': c.personId = cleanId(d.personId, 'p'); cleanProfile(d, c); break;
+      case 'person': c.id = cleanId(d.id, 'p'); cleanProfile(d, c); noContact(c); if (!c.name) throw new Error('A name is needed'); break;
+      case 'profile': c.personId = cleanId(d.personId, 'p'); cleanProfile(d, c); noContact(c); break;
       case 'link': c.seniorId = cleanId(d.seniorId, 'p'); c.fresherId = cleanId(d.fresherId, 'p'); c.year = str(d.year, 20); c.note = str(d.note, 300); break;
       case 'confirm': c.linkId = cleanId(d.linkId, 'l'); break;
       case 'dispute': c.linkId = cleanId(d.linkId, 'l'); c.comment = str(d.comment, 300); break;
@@ -446,19 +448,31 @@ var Core = (function () {
     s.status = 'rejected'; s.reviewedAt = now;
   }
   function hasLevel(st, s, level) { return flags(st, s).some(function (f) { return f.level === level; }); }
-  /* Safe items go straight in without waiting for the committee:
-     - someone adding themselves (no look-alike names already in)
-     - someone fixing their own details (no photo, since photos get a human look)
-     - the senior or fresher saying "yes, that's right" about their own link
-     Everything about other people still waits. Returns the ids that went straight in. */
+  /* What goes straight in, so the committee only has to look at photos and changes to other people's details:
+     - adding a new person (yourself or anyone else), unless it has a photo or a look-alike name is already in
+     - fixing your own details (not a photo)
+     - a senior / fresher link, unless it clashes with what's there (a different senior, a loop) or brings in
+       someone who still needs a look
+     - "yes, that's right" on a link, and "that's wrong" from the senior or fresher themselves
+     Waiting for the committee: photos, changes to someone else's details, removing someone's details,
+     "that's wrong" from someone outside the pair, and membership. Returns the ids that went straight in. */
+  function cleanFlags(st, s) { return !hasLevel(st, s, 'amber') && !hasLevel(st, s, 'red'); }
+  function personOk(st, pid) { // in the tree, or waiting with nothing that needs a look
+    if (person(st, pid)) return true;
+    var ps = pendingPerson(st, pid);
+    return !!ps && !ps.data.photo && cleanFlags(st, ps);
+  }
   function autoApprove(st, ids, now) {
     var done = [];
     (ids || []).forEach(function (id) {
       var s = sub(st, id); if (!s || s.status !== 'pending' || !s.byId) return;
       var d = s.data, l, safe = false;
-      if (s.type === 'person') safe = d.id === s.byId && !d.photo && !hasLevel(st, s, 'amber') && !hasLevel(st, s, 'red');
+      var inTree = !!person(st, s.byId) || s.byId === (s.type === 'person' ? d.id : '');
+      if (s.type === 'person') safe = !d.photo && cleanFlags(st, s) && (inTree || d.id === s.byId);
       else if (s.type === 'profile') safe = d.personId === s.byId && !d.photo && !!person(st, d.personId);
-      else if (s.type === 'confirm') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
+      else if (s.type === 'link') safe = inTree && !hasLevel(st, s, 'red') && !hasLevel(st, s, 'amber') && personOk(st, d.seniorId) && personOk(st, d.fresherId);
+      else if (s.type === 'confirm') safe = inTree && !!link(st, d.linkId);
+      else if (s.type === 'dispute') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
       else if (s.type === 'photoinfo') // tagging yourself, or a comment, from a member in the tree
         safe = !!photo(st, d.photoId) && !!person(st, s.byId) && !d.year && !d.caption && !d.others &&
           ((d.tags || []).length === 0 ? !!d.comment : (d.tags.length === 1 && d.tags[0] === s.byId && !d.comment));
@@ -520,8 +534,8 @@ var Core = (function () {
       copy.subs.forEach(function (s) { if (s.status === 'pending') s.flags = flags(st, s); });
       return copy;
     }
-    copy.people.forEach(function (p) {
-      if (!p.showContact) { delete p.email; delete p.phone; }
+    copy.people.forEach(function (p) { // contact details are for the committee only
+      delete p.email; delete p.phone; delete p.showContact;
       delete p.joinedAt;
     });
     // Members see approved photos only; for "My uploads" they get the status of the others, without the files
