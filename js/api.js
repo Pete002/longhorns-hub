@@ -88,7 +88,12 @@ var Api = (function () {
   function outbox() { try { return JSON.parse(localStorage.getItem(OUT_KEY)) || []; } catch (e) { return []; } }
   function setOutbox(list) { localStorage.setItem(OUT_KEY, JSON.stringify(list)); }
   function queue(subs) { var o = outbox(); o.push({ subs: subs, at: Date.now() }); setOutbox(o); }
-  async function flush(pin) {
+  var flushing = null; // only one send at a time, so nothing goes twice
+  function flush(pin) {
+    if (!flushing) flushing = doFlush(pin).finally(function () { flushing = null; });
+    return flushing;
+  }
+  async function doFlush(pin) {
     var o = outbox(), sent = 0, auto = 0, errors = [], data = null;
     while (o.length) {
       var item = o[0], res;

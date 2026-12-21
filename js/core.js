@@ -122,9 +122,14 @@ var Core = (function () {
     cleaned.forEach(function (s) {
       if (s.type === 'person' && (person(st, s.data.id) || pendingPerson(st, s.data.id))) throw new Error('Duplicate id');
     });
-    return cleaned.map(function (s) {
-      s.id = uid('s'); s.status = 'pending'; s.createdAt = now; st.subs.push(s); return s.id;
+    // The same thing sent again while the first is still waiting (a double tap, a resend) is ignored
+    function same(a, b) { return a.type === b.type && a.byId === b.byId && a.by === b.by && JSON.stringify(a.data) === JSON.stringify(b.data); }
+    var ids = [];
+    cleaned.forEach(function (s) {
+      if (st.subs.some(function (o) { return o.status === 'pending' && same(o, s); })) return;
+      s.id = uid('s'); s.status = 'pending'; s.createdAt = now; st.subs.push(s); ids.push(s.id);
     });
+    return ids;
   }
 
   /* ---------- checks shown to the admin ---------- */

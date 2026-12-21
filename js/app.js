@@ -630,6 +630,7 @@
       if (me.isNew) me.sent = true;
       S.me = me; store.set('lh-me', me);
       var n = real.length;
+      var btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…'; // one tap is enough
       sendSubs(real, function () {
         v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
           (fix ? '<p>Sent. ' + (fixSelf ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
@@ -679,6 +680,7 @@
       if (!em && !ph) return toast('Leave an email or phone so the treasurer can reach you');
       var data = { name: name, email: em, phone: ph, comment: $('#j-cmt').value.trim() };
       if (S.me && !S.me.isNew && Core.norm(S.me.name) === Core.norm(name)) data.personId = S.me.id;
+      $('#j-send').disabled = true; $('#j-send').textContent = 'Sending…';
       sendSubs([{ type: 'join', by: name, byId: data.personId || '', data: data }], function () {
         v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Welcome aboard!</h1><p>The treasurer will tick you off once your payment arrives.</p><a class="btn block" href="#/">Home</a></div>';
       });
