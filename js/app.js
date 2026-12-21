@@ -137,7 +137,8 @@
       tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
       tile('#/more', '📸', 'Got old photos?', 'The 70th archive is coming soon', true) +
       tile('#/more', '🏛️', 'Valhalla', 'Club archive and kiosk, coming soon', true) +
-      '</div>' + (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
+      '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals</a>' +
+      (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
     var q = $('#q');
     q.oninput = function () {
       var t = q.value.trim(), box = $('#results');
@@ -307,7 +308,9 @@
   // Make sure "me" exists: a new name becomes a waiting "person" item
   function resolveMe(me, subs) {
     if (me.isNew && !me.sent) {
-      subs.push({ type: 'person', by: me.name, byId: me.id, data: { id: me.id, name: me.name } });
+      var d = { id: me.id, name: me.fullName || me.name };
+      if (me.fullName && Core.norm(me.fullName) !== Core.norm(me.name)) d.nickname = me.name;
+      subs.push({ type: 'person', by: me.name, byId: me.id, data: d });
       me.sent = true;
     }
     S.me = me; store.set('lh-me', me);
@@ -317,21 +320,33 @@
   /* ---------- person picker ---------- */
   function pickerHtml(key, placeholder) {
     return '<div class="picker" data-key="' + key + '"><div class="pick-chosen" hidden></div>' +
-      '<input type="search" autocomplete="off" placeholder="' + esc(placeholder) + '"><div class="pick-list"></div></div>';
+      '<div class="pick-full" hidden><input type="text" autocomplete="off" placeholder="' +
+      (key === 'who' ? 'Your full name, if you typed a nickname (optional)' : 'Their full name, if you know it (optional)') + '"></div>' +
+      '<input type="search" class="pick-input" autocomplete="off" placeholder="' + esc(placeholder) + '"><div class="pick-list"></div></div>';
   }
   // Returns { get, set }. A chosen value is { id, name, isNew }.
   function wirePicker(el, initial, onChange, extraPeople) {
-    var input = $('input', el), list = $('.pick-list', el), chosen = $('.pick-chosen', el), val = null;
+    var input = $('.pick-input', el), list = $('.pick-list', el), chosen = $('.pick-chosen', el), val = null;
+    var full = $('.pick-full', el), fullInput = $('input', full);
     function set(v) {
       val = v || null;
       if (val) {
         var p = P(val.id);
-        chosen.innerHTML = avatar(p || { name: val.name }, 'xs') + '<span>' + esc(val.name) + (val.isNew ? ' <span class="badge others">new</span>' : nick(p)) + '</span><button type="button" class="x" aria-label="Clear">✕</button>';
+        chosen.innerHTML = avatar(p || { name: val.name }, 'xs') + '<span>' + esc(val.name) + (val.isNew ? ' <span class="badge others">new to the tree</span>' : nick(p)) + '</span><button type="button" class="x" aria-label="Clear">✕</button>';
         chosen.hidden = false; input.hidden = true; list.innerHTML = '';
         $('.x', chosen).onclick = function () { set(null); input.value = ''; input.focus(); };
       } else { chosen.hidden = true; input.hidden = false; }
+      // A new name might only be a nickname: offer an optional box for the full name
+      full.hidden = !(val && val.isNew && !val.sent);
+      fullInput.value = (val && val.fullName) || '';
       if (onChange) onChange(val);
     }
+    // Blank, "?" or "dunno"-style answers mean "not known": the typed nickname stays as their name
+    fullInput.oninput = function () {
+      if (!val) return;
+      var f = fullInput.value.trim().replace(/\s+/g, ' ');
+      val.fullName = /^[?\-.\s]*$|^(dunno|don'?t know|unknown|not sure|n\/?a)$/i.test(f) ? '' : f;
+    };
     input.oninput = function () {
       var t = input.value.trim();
       if (t.length < 1) { list.innerHTML = ''; return; }
@@ -339,7 +354,8 @@
       var hits = pool.filter(function (p) { return matches(p, t); }).sort(byName).slice(0, 8);
       list.innerHTML = hits.map(function (p) {
         return '<button type="button" data-id="' + p.id + '">' + avatar(p, 'xs') + '<span>' + esc(p.name) + nick(p) + memBadge(p) + '</span></button>';
-      }).join('') + (t.length >= 2 ? '<button type="button" class="new" data-new>➕ Not listed? Add "' + esc(t) + '" as a new person</button>' : '');
+      }).join('') + (t.length >= 2 && !hits.some(function (p) { return Core.norm(p.name) === Core.norm(t) || Core.nicks(p).some(function (n) { return Core.norm(n) === Core.norm(t); }); })
+        ? '<button type="button" class="new" data-new>"' + esc(t) + '" is new to the tree. That\'s fine, just carry on.</button>' : '');
       $$('button', list).forEach(function (b) {
         b.onclick = function () {
           if (b.dataset.new !== undefined) set({ id: Core.uid('p'), name: t.replace(/\s+/g, ' '), isNew: true });
@@ -347,7 +363,8 @@
         };
       });
     };
-    input.onblur = function () { setTimeout(function () { list.innerHTML = ''; }, 250); };
+    // Leaving the box with a typed name (and no tap on the list) accepts it, so nobody has to tap "add"
+    input.onblur = function () { setTimeout(function () { list.innerHTML = ''; if (!val && input.value.trim().length >= 2) get(); }, 250); };
     input.onfocus = input.oninput;
     if (initial) set(initial);
     // If someone typed a name but didn't tap the list: use the person whose name or nickname
@@ -479,8 +496,17 @@
       function ensure(pick, profile) {
         var alreadySent = S.me && S.me.id === pick.id && S.me.sent;
         if (pick.isNew && !alreadySent) {
-          if (!made[pick.id]) { made[pick.id] = { id: pick.id, name: pick.name }; subs.push({ type: 'person', by: by, byId: byId, data: made[pick.id] }); }
-          if (profile) Object.assign(made[pick.id], profile);
+          if (!made[pick.id]) {
+            // What was typed may be a nickname: with a full name given, the full name leads and the typed one is a nickname
+            made[pick.id] = { id: pick.id, name: pick.fullName || pick.name };
+            if (pick.fullName && Core.norm(pick.fullName) !== Core.norm(pick.name)) made[pick.id].nickname = pick.name;
+            subs.push({ type: 'person', by: by, byId: byId, data: made[pick.id] });
+          }
+          if (profile) {
+            var both = Core.nicks(made[pick.id]).concat(Core.nicks(profile));
+            Object.assign(made[pick.id], profile);
+            if (both.length) made[pick.id].nickname = both.filter(function (n, i) { return both.indexOf(n) === i; }).join(', ');
+          }
         } else if (profile) subs.push({ type: 'profile', by: by, byId: byId, data: Object.assign({ personId: pick.id }, profile) });
         return pick.id;
       }
