@@ -157,6 +157,8 @@ legend { font-weight: 700; color: var(--navy); padding: 0 6px; }
   border: 1px solid var(--sky-line); text-decoration: none; color: var(--ink); white-space: nowrap; }
 .node.focus { background: var(--sky); border-color: var(--sky); color: var(--navy); font-weight: 700; }
 .node small { color: var(--muted); }
+.node small.yr { display: inline-block; margin-left: 4px; padding: 0 6px; border-radius: 8px; background: #e6f0fb; color: #1f5f9e; font-weight: 600; font-size: .78em; }
+.node small.yr.none { background: transparent; color: var(--muted); font-weight: 400; font-style: italic; }
 .toggle { width: 30px; height: 30px; border-radius: 50%; border: 0; background: var(--sky-soft); color: var(--navy); font-weight: 700; cursor: pointer; flex: none; font-size: .8rem; }
 .toggle.none { visibility: hidden; }
 .collapsed > ul { display: none; }
