@@ -92,10 +92,11 @@
   async function flush() {
     if (flushing) return; // one send at a time
     await Api.countPhotos();
+    await pendingPin(); // a PIN picked in a form goes first, so the form's changes count as theirs
     if (!Api.outbox().length && !Api.photosWaiting()) return;
     flushing = true;
     var r;
-    try { r = await Api.flush(S.pin); } finally { flushing = false; }
+    try { r = await Api.flush(S.pin); await pendingPin(); } finally { flushing = false; }
     updateChip();
     if (r.data) { S.data = r.data; store.set('lh-cache', S.data); S.admin = null; }
     var wait = r.sent - r.auto;
@@ -111,7 +112,7 @@
       toast(res.error, 6000); return null;
     }
     S.admin = res.data;
-    S.data = Core.view(res.data, false); store.set('lh-cache', S.data);
+    S.data = Core.view(res.data, false, verifiedId()); store.set('lh-cache', S.data);
     return res;
   }
   function lockOut() { S.pin = ''; store.del('lh-pin'); render(); }
@@ -403,7 +404,7 @@
   function sendSubs(subs, done) {
     Api.queue(subs); updateChip();
     if (!navigator.onLine) toast('Saved on this phone. It will send when you have signal.', 5000);
-    flush().then(function () { if (done) done(); });
+    flush().then(function () { if (done) done(); pinNudge(); });
   }
   function confirmLink(linkId) {
     var l = Core.link(st(), linkId); if (!l) return;
@@ -511,6 +512,92 @@
     }
     S.me = me; store.set('lh-me', me);
     return me.id;
+  }
+
+  /* ---------- personal PIN ----------
+     Each member picks their own 4-number PIN. This phone remembers it (Api.verified), so it is typed once per phone.
+     It opens private albums, and makes changes to your own details go straight in. Nobody can look it up:
+     if it's forgotten, a committee member clears it and the member picks a new one. */
+  function isVerified(id) { var v = Api.verified(); return !!v && !!id && v.id === id; }
+  function verifiedId() { var v = Api.verified(); return v ? v.id : ''; }
+  function hasPin(id) { return (st().pinIds || []).indexOf(id) >= 0; }
+  function pinBox(id) { return '<input id="' + id + '" class="pinbox" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="4" autocomplete="off" placeholder="····">'; }
+  // Ask person p for their PIN on this phone (or to pick one). then(true) once this phone is verified as them.
+  function pinModal(p, why, then) {
+    then = then || function () {};
+    var set = !hasPin(p.id), nm = esc(shortName(p));
+    var box = modal((set
+      ? '<h2>Pick your personal PIN</h2><p>Hi ' + nm + '. Pick 4 numbers you\'ll remember.' + (why ? ' ' + why : '') + '</p>' +
+        '<p class="small">You\'ll use it to open private photo albums, and so changes to your own details go straight in. This phone remembers it, so you only type it once.</p>' +
+        '<label for="pp1">Your PIN</label>' + pinBox('pp1') + '<label for="pp2">Type it again</label>' + pinBox('pp2') +
+        '<div class="note">Don\'t use your bank PIN.</div>'
+      : '<h2>Your personal PIN</h2><p>Hi ' + nm + '. Type your 4-number PIN and this phone will remember it.' + (why ? ' ' + why : '') + '</p>' +
+        pinBox('pp1') + '<p class="small muted">Forgotten it? Ask any committee member to clear it, then pick a new one.</p>') +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="ppok">OK</button><button class="btn ghost" id="pplater">Not now</button></div>' +
+      '<p class="small muted">Not ' + nm + '? <a href="#/more" id="ppnot">Change who you are</a></p>');
+    $('#pp1', box).focus();
+    $('#pplater', box).onclick = function () { store.set('lh-pin-later', { id: p.id, at: Date.now() }); closeModal(); then(false); };
+    $('#ppnot', box).onclick = function () { closeModal(); };
+    $('#ppok', box).onclick = async function () {
+      var a = $('#pp1', box).value.trim(), b = set ? $('#pp2', box).value.trim() : a;
+      var problem = Core.pinProblem(a); if (problem) return toast(problem);
+      if (a !== b) return toast('The two PINs are not the same. Try again.');
+      var btn = this; btn.disabled = true;
+      var res;
+      try { res = await Api.call(set ? { action: 'setpin', pin: S.pin, pid: p.id, ppin: a, prev: verifiedId() } : { action: 'checkpin', pin: S.pin, pid: p.id, ppin: a }); }
+      catch (e) { btn.disabled = false; return toast('No signal - try again when you are online'); }
+      btn.disabled = false;
+      if (set) {
+        if (!res.ok) {
+          if (res.error === 'taken') { toast('A PIN has already been picked for ' + shortName(p) + '. If that wasn\'t you, ask a committee member to clear it.', 7000); closeModal(); return then(false); }
+          if (res.error === 'not-in-tree') { store.set('lh-pin-pending', { id: p.id, pin: a }); toast('Saved. It is set once you are in the tree.'); closeModal(); return then(false); }
+          return toast(res.error, 6000);
+        }
+      } else if (res.result !== 'ok') {
+        if (res.result === 'none') { toast('Your PIN was cleared. Pick a new one.'); S.data.pinIds = (S.data.pinIds || []).filter(function (x) { return x !== p.id; }); return pinModal(p, why, then); }
+        return toast(res.result === 'locked' ? 'Too many tries. Wait 10 minutes, or ask a committee member to clear it.' : 'That PIN is not right. Try again.', 6000);
+      }
+      Api.setVerified({ id: p.id, pin: a });
+      if (!S.me || S.me.id !== p.id) { S.me = { id: p.id, name: p.name }; store.set('lh-me', S.me); }
+      closeModal(); toast(set ? 'Done. This phone will remember your PIN.' : 'Thanks. This phone will remember it.');
+      await refresh(true);
+      then(true);
+    };
+  }
+  // A PIN typed in a form (Add to the tree) waits here, and is set or checked before (and after) the form sends
+  async function pendingPin() {
+    var pp = store.get('lh-pin-pending', null); if (!pp || !S.pin) return;
+    var res;
+    try { res = await Api.call(pp.check ? { action: 'checkpin', pin: S.pin, pid: pp.id, ppin: pp.pin } : { action: 'setpin', pin: S.pin, pid: pp.id, ppin: pp.pin, prev: verifiedId() }); }
+    catch (e) { return; } // no signal: try later
+    if (!pp.check && !res.ok && res.error === 'not-in-tree') return; // they are still on their way into the tree
+    store.del('lh-pin-pending');
+    if (pp.check ? res.result === 'ok' : res.ok) { Api.setVerified({ id: pp.id, pin: pp.pin }); if (res.data) { S.data = res.data; store.set('lh-cache', S.data); } }
+    else toast(pp.check ? 'That PIN was not right, so the committee will check your changes first.' : 'Your PIN was not set: ' + (res.error === 'taken' ? 'one has already been picked for you. Ask a committee member to clear it.' : res.error), 7000);
+  }
+  // After someone does something as themselves, ask once (then every couple of weeks) for their PIN
+  function pinNudge() {
+    var me = S.me, p = me && P(me.id);
+    if (!p || isVerified(p.id) || (store.get('lh-pin-pending', {}) || {}).id === p.id || !$('#modal').hidden) return;
+    var later = store.get('lh-pin-later', null);
+    if (later && later.id === p.id && Date.now() - later.at < 14 * 864e5) return;
+    pinModal(p, '', function () {});
+  }
+  // Run then() once this phone has entered the PIN of the person it is set as (picking who they are first if needed)
+  function requirePin(why, then) {
+    var p = S.me && P(S.me.id);
+    if (p && isVerified(p.id)) return then();
+    if (p) return pinModal(p, why, function (ok) { if (ok) then(); });
+    var box = modal('<h2>First, who are you?</h2>' + whoBlock() + '<div class="row" style="margin-top:12px"><button class="btn" id="wok">That\'s me</button><button class="btn ghost" id="cancel">Cancel</button></div>' +
+      '<p class="small muted">Not in the tree yet? <a href="#/add">Add yourself first</a>.</p>');
+    var who = wirePicker($('.picker', box), null);
+    $('#cancel').onclick = closeModal;
+    $('#wok').onclick = function () {
+      var m = who.get(); if (!m) return toast('Pick who you are first');
+      if (m.isNew || !P(m.id)) return toast('You need to be in the tree first. Tap "Add yourself first".', 5000);
+      S.me = m; store.set('lh-me', m); closeModal();
+      if (isVerified(m.id)) then(); else pinModal(P(m.id), why, function (ok) { if (ok) then(); });
+    };
   }
 
   /* ---------- person picker ---------- */
@@ -634,7 +721,7 @@
     var fix = !!aboutPerson, fixSelf = fix && S.me && S.me.id === aboutPerson.id;
     v.innerHTML = (fix
       ? '<h1>Fix details: ' + esc(shortName(aboutPerson)) + '</h1><p class="muted">Change what needs changing and tap Send. ' +
-        (fixSelf ? 'Changes to your own details go straight in.' : 'The committee checks changes to someone else\'s details before they show.') + '</p>'
+        (fixSelf ? 'Changes to your own details go straight in (with your personal PIN).' : 'The committee checks changes to someone else\'s details before they show.') + '</p>'
       : '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. It goes straight into the tree. Only photos wait for the committee.</p>' +
         '<div class="fs-key small"><span class="fs-dot who"></span>You (sending this) <span class="fs-dot subj"></span>The person it\'s about <span class="fs-dot sen"></span>Senior <span class="fs-dot fre"></span>Freshers</div>') +
       '<fieldset class="fs-who"><legend>You (the one sending this)</legend><label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname') +
@@ -652,6 +739,7 @@
       '<label class="check" id="consent-row" hidden><input id="f-consent" type="checkbox"> This photo is of them, or I have their OK to share it</label>' +
       '<label class="check" id="deceased-row" hidden><input id="f-deceased" type="checkbox"> They have passed away (shows an In Memoriam badge)</label>' +
       '</fieldset>' +
+      '<fieldset class="fs-who" id="fs-pin" hidden><legend>Your personal PIN</legend><div id="pin-in"></div></fieldset>' +
       '<fieldset class="fs-sen"><legend id="lg-senior">Senior</legend><p class="small muted">Everyone has only one senior.</p>' +
       '<select id="s-state"><option value="">I know who (pick below)</option><option value="looking">No senior yet: looking for one</option>' +
       '<option value="unknown">Not sure who it was: an orphan</option><option value="skip">Skip this for now</option></select>' +
@@ -704,6 +792,23 @@
       $('#lg-prof').textContent = fix ? 'Details: ' + (nm || 'them') : (other ? (nm ? 'About ' + nm : 'About them') : 'About me' + (nm ? ' (' + nm + ')' : '')) + ' (optional)';
       $('#lg-senior').textContent = whose + ' senior' + (other || !nm ? '' : ' (' + nm + '\'s)');
       $('#lg-freshers').textContent = whose + ' freshers' + (other || !nm ? '' : ' (' + nm + '\'s)');
+      pinMode();
+    }
+    // Setting up your own profile: pick your personal PIN here (or type it, so your changes go straight in)
+    var pinShown = '';
+    function pinMode() {
+      var me = who && who.peek(), mode = '';
+      var self = me && ($('input[name=about]:checked', v).value === 'me' || (fix && me.id === aboutPerson.id));
+      if (self && !isVerified(me.id) && (store.get('lh-pin-pending', {}) || {}).id !== me.id) mode = (me.isNew || !hasPin(me.id)) ? 'set' : 'check';
+      $('#fs-pin').hidden = !mode;
+      if (mode === pinShown) return;
+      pinShown = mode;
+      $('#pin-in').innerHTML = mode === 'set'
+        ? '<p class="small">Pick 4 numbers you\'ll remember. You\'ll use them to open private photo albums, and so changes to your own details go straight in. This phone remembers it.</p>' +
+          '<div class="grid2"><div><label for="np1">Your PIN</label>' + pinBox('np1') + '</div><div><label for="np2">Type it again</label>' + pinBox('np2') + '</div></div>' +
+          '<div class="note">Don\'t use your bank PIN.</div>'
+        : mode === 'check' ? '<label for="np1">Your PIN (so your changes go straight in)</label>' + pinBox('np1') +
+          '<p class="small muted">Leave it empty and the committee checks your changes first. Forgotten it? Ask any committee member to clear it.</p>' : '';
     }
     $$('input[name=about]', v).forEach(function (x) { x.onchange = aboutMode; });
     $$('.pick-input', v).forEach(function (x) { x.addEventListener('input', function () { setTimeout(aboutMode, 0); }); x.addEventListener('blur', function () { setTimeout(aboutMode, 50); }); });
@@ -720,6 +825,15 @@
       var subject = other ? about.get() : me;
       if (!subject) return toast('Pick who this is about');
       if (photo && !$('#f-consent').checked) return toast('Tick the box to say you have OK to share the photo');
+      var newPin = null;
+      if (!$('#fs-pin').hidden && pinShown) {
+        var a = $('#np1').value.trim();
+        if (pinShown === 'set') {
+          var problem = Core.pinProblem(a); if (problem) return toast(problem);
+          if (a !== $('#np2').value.trim()) return toast('The two PINs are not the same. Try again.');
+          newPin = { id: me.id, pin: a };
+        } else if (a) newPin = { id: me.id, pin: a, check: true };
+      }
       var subs = [], made = {};
       var by = me.name, byId = me.id;
       // Returns the person id. A new name becomes a "person" item (once); profile details ride along with it,
@@ -778,11 +892,12 @@
       var real = subs;
       if (me.isNew) me.sent = true;
       S.me = me; store.set('lh-me', me);
+      if (newPin) store.set('lh-pin-pending', newPin); // set (or checked) just before the rest sends
       var n = real.length;
       var btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…'; // one tap is enough
       sendSubs(real, function () {
         v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
-          (fix ? '<p>Sent. ' + (fixSelf && !photo ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
+          (fix ? '<p>Sent. ' + (fixSelf && !photo && isVerified(me.id) ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
             : '<p>Sent. It shows in the tree straight away' + (photo ? ', and the photo once the committee has had a look' : '') +
               '. If a name looks like someone already in the tree, the committee checks it first.</p>') +
           '<a class="btn block" href="#/add">Add more</a><a class="btn block ghost" href="#/tree">See the tree</a></div>';
@@ -844,10 +959,21 @@
     v.innerHTML = '<h1>More</h1>' +
       '<div class="card"><h2 style="margin-top:0">Who you are</h2><p>' + (S.me ? 'Set as <b>' + esc(S.me.name) + '</b>' : 'Not set yet') + '</p>' +
       (S.me ? '<button class="btn sm ghost" id="forget">Not you? Clear this</button>' : '') + '</div>' +
+      (function () {
+        var p = S.me && P(S.me.id), vid = verifiedId(), vp = vid && P(vid);
+        if (!p && !vp) return '';
+        var html = '<div class="card"><h2 style="margin-top:0">Your personal PIN</h2>';
+        if (vp) html += '<p>✔ ' + esc(shortName(vp)) + '\'s PIN is entered on this phone.</p><p class="small muted">It opens your private albums, and your own changes go straight in.</p>' +
+          '<button class="btn sm ghost" id="pinforget">Forget it on this phone</button>';
+        if (p && p.id !== vid) html += '<p>' + (hasPin(p.id) ? 'You have a PIN. Enter it here once and this phone remembers it.' : 'You haven\'t picked one yet. It takes a few seconds.') + '</p>' +
+          '<button class="btn sm" id="pinset">' + (hasPin(p.id) ? 'Enter my PIN' : 'Pick my PIN') + '</button>' +
+          (hasPin(p.id) ? '<p class="small muted">Forgotten it? Ask any committee member to clear it, then pick a new one.</p>' : '');
+        return html + '</div>';
+      })() +
       '<div class="card"><h2 style="margin-top:0">Coming next</h2>' +
       '<p>🏛️ <b>Valhalla kiosk</b>: the archive and tree on the clubhouse PC, with a photo slideshow when nobody is using it.</p></div>' +
-      '<div class="card"><h2 style="margin-top:0">Privacy</h2><p class="small">Contact details are kept for the Longhorns register and are only shown to members if the person ticks "show my details". ' +
-      'Everything sent in is checked by the committee before it appears. Anyone can ask to have their details removed from their page.</p></div>' +
+      '<div class="card"><h2 style="margin-top:0">Privacy</h2><p class="small">Email and phone numbers are kept only in the Longhorns register (membership forms), never in the tree. ' +
+      'Photos are checked by the committee before they show. A private album is seen only by the people in it (and the committee). Anyone can ask to have their details removed from their page.</p></div>' +
       '<div class="card"><h2 style="margin-top:0">This device</h2>' +
       '<p class="small">Version ' + CONFIG.version + (Api.isDemo ? ' · demo mode' : '') + ' · ' + (n ? n + ' item(s) waiting to send' : 'nothing waiting to send') + '</p>' +
       '<div class="row">' + (n ? '<button class="btn sm" id="sendnow">Send now</button>' : '') +
@@ -856,11 +982,13 @@
       '<a class="btn sm ghost" href="#/admin">Committee admin</a>' +
       '<button class="btn sm ghost" id="logout">Sign out</button>' +
       (Api.isDemo ? '<button class="btn sm danger" id="reset">Reset demo data</button>' : '') + '</div></div>';
-    if ($('#forget')) $('#forget').onclick = function () { S.me = null; store.del('lh-me'); render(); };
+    if ($('#forget')) $('#forget').onclick = function () { S.me = null; store.del('lh-me'); Api.setVerified(null); refresh(true); render(); };
+    if ($('#pinforget')) $('#pinforget').onclick = function () { Api.setVerified(null); toast('Forgotten on this phone'); refresh(true); render(); };
+    if ($('#pinset')) $('#pinset').onclick = function () { pinModal(P(S.me.id), '', function () { render(); }); };
     if ($('#sendnow')) $('#sendnow').onclick = function () { flush().then(render); };
     $('#reload').onclick = function () { refresh().then(function () { toast('Up to date'); }); };
     $('#getlatest').onclick = function () { window.LH_checkForUpdate(); };
-    $('#logout').onclick = function () { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; lockOut(); };
+    $('#logout').onclick = function () { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; Api.setVerified(null); lockOut(); };
     if ($('#reset')) $('#reset').onclick = function () { Api.resetDemo(); store.del('lh-me'); S.me = null; S.admin = null; refresh().then(function () { toast('Demo data reset'); location.hash = '#/'; }); };
   }
 
@@ -917,6 +1045,12 @@
         var gp = Core.photo(d, x.photoId) || {};
         return (s.type === 'copyreq' ? 'Asks for a <b>better copy</b> of a photo shared by ' : 'Asks to <b>remove</b> a photo shared by ') + esc(gp.by || '?') +
           '<div class="ggrid"><div>' + thumbBox(gp, true) + '</div></div>' + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
+      case 'share':
+        return '🔒 Private album <b>' + esc(x.name) + '</b><div class="small">Who can see it: ' + (x.members || []).map(function (id) { return esc(Core.nameOf(d, id)); }).join(', ') + '</div>';
+      case 'move':
+        var gm = Core.photo(d, x.photoId) || {}, am = Core.share(d, x.shareId || gm.shareId) || {};
+        return (x.shareId ? 'Moved a photo into the private album <b>' + esc(am.name || '?') + '</b>' : 'Asks to make a photo from the private album <b>' + esc(am.name || '?') + '</b> <b>public</b>') +
+          '<div class="ggrid"><div>' + thumbBox(gm, true) + '</div></div>';
     }
     return esc(s.type);
   }
@@ -1003,6 +1137,13 @@
       '<label>Photo</label><div id="e-prev">' + (p.photo ? photoImg(p.photo, 'thumb') : '<span class="muted small">No photo</span>') + '</div>' +
       '<div class="row"><input id="e-photo" type="file" accept="image/*">' + (p.photo ? '<button class="btn sm danger" id="e-nophoto" type="button">Remove photo</button>' : '') + '</div>' +
       '<p class="small muted">Contact details are not kept in the tree. They are in the membership applications (the register).</p>' +
+      '<h3>Personal PIN</h3>' + (function () {
+        var info = (d.pinInfo || {})[id];
+        if (!info) return '<p class="small muted">No PIN yet. They pick their own the next time they use the app.</p>';
+        return '<p class="small">PIN set ' + esc(new Date(info.at).toLocaleDateString()) + (info.prev ? '. <b>That phone was last used by ' + esc(info.prev) + '</b>: check it was really them.' : '.') +
+          ' Nobody can see the PIN itself.</p><button class="btn sm danger" id="e-clearpin" type="button">Clear PIN</button>' +
+          '<p class="small muted">Forgotten it, or set by the wrong person? Clear it and they pick a new one next time.</p>';
+      })() +
       '<label class="check"><input id="e-dec" type="checkbox" ' + (p.deceased ? 'checked' : '') + '> In Memoriam</label>' +
       '<label>Senior status (when none is recorded)</label><select id="e-ss">' + opts([['', 'Not said'], ['looking', 'Looking for a senior'], ['unknown', 'Orphan: not sure who']], p.seniorState) + '</select>' +
       '<label>Fresher status (when none are recorded)</label><select id="e-fs">' + opts([['', 'Not said'], ['none', 'No freshers yet'], ['open', 'Keen to take a fresher']], p.freshersState) + '</select>' +
@@ -1014,6 +1155,10 @@
     wirePhoto($('#e-photo', box), $('#e-prev', box), function (url) { newPhoto = url; });
     if ($('#e-nophoto', box)) $('#e-nophoto', box).onclick = function () { newPhoto = ''; $('#e-prev', box).innerHTML = '<span class="muted small">Photo will be removed</span>'; };
     $('#e-cancel', box).onclick = closeModal;
+    if ($('#e-clearpin', box)) $('#e-clearpin', box).onclick = async function () {
+      if (!confirm('Clear ' + p.name + '\'s personal PIN? They pick a new one the next time they use the app.')) return;
+      if (await adminCall({ action: 'clearpin', id: id })) { toast('PIN cleared'); editPerson(id); }
+    };
     $$('[data-dellink]', box).forEach(function (b) {
       b.onclick = async function () { if (!confirm('Take this link out of the tree?')) return; if (await adminCall({ action: 'deleteLink', id: b.dataset.dellink })) { toast('Link taken out'); editPerson(id); render(); } };
     });
@@ -1083,11 +1228,78 @@
   function yearText(y) { return y ? esc(y) : ''; }
 
   /* Gallery: newest first, filter by decade and album, search by name or nickname */
+  /* Private albums: a box at the top of the archive, and a page for each one */
+  function myShares() { return (st().shares || []).slice().sort(byName); }
+  function shareBadge(g) {
+    var sh = g.shareId && Core.share(st(), g.shareId);
+    return sh ? '<a class="badge priv" href="#/gallery?share=' + esc(sh.id) + '">🔒 ' + esc(sh.name) + '</a>' : '';
+  }
+  function sharesBox() {
+    var list = myShares(), meId = verifiedId();
+    var html = '<div class="card"><h2 style="margin-top:0">🔒 Private albums</h2>';
+    if (!meId) return html + '<p class="small">Albums shared with just the people you pick. Enter your personal PIN to see yours or make one.</p>' +
+      '<button class="btn sm" id="shpin">Enter my PIN</button></div>';
+    html += list.length ? '<ul class="plist">' + list.map(function (sh) {
+      var n = photos().filter(function (g) { return g.shareId === sh.id; }).length;
+      return '<li><a href="#/gallery?share=' + esc(sh.id) + '"><span class="avatar">🔒</span><span><b>' + esc(sh.name) + '</b><br><span class="small muted">' + n + ' photo' + (n === 1 ? '' : 's') +
+        ' · ' + (1 + (sh.members || []).length) + ' people' + (sh.ownerId === meId ? ' · yours' : ' · made by ' + esc(Core.nameOf(st(), sh.ownerId))) + '</span></span></a></li>';
+    }).join('') + '</ul>' : '<p class="small muted">None yet. Make one and pick who can see it.</p>';
+    return html + '<button class="btn sm ghost" id="shnew">+ New private album</button></div>';
+  }
+  function wireShares(v) {
+    if ($('#shpin', v)) $('#shpin', v).onclick = function () { requirePin('', function () { render(); }); };
+    if ($('#shnew', v)) $('#shnew', v).onclick = function () { requirePin('', function () { shareEdit(null); }); };
+  }
+  // Make a private album, or (the owner) change its name and who can see it
+  function shareEdit(sh) {
+    var meId = verifiedId(), picked = sh ? (sh.members || []).slice() : [];
+    var people = st().people.filter(function (p) { return p.id !== meId && !p.deceased; }).sort(byName);
+    var box = modal('<h2>' + (sh ? 'Change the album' : 'New private album') + '</h2>' +
+      '<label for="shname">Album name</label><input id="shname" type="text" maxlength="60" placeholder="e.g. 1994 Tathra tour" value="' + esc(sh ? sh.name : '') + '">' +
+      '<label>Who can see it?</label><p class="small muted">Only these people (and the committee, who check every photo). You can change it later. Anyone with "no PIN yet" picks one the first time they open it.</p>' +
+      '<input id="shq" type="search" placeholder="Search a name or nickname"><div id="shpicked" class="small" style="margin:6px 0"></div><div id="shlist" class="shlist"></div>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="shsave">Save</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    function draw() {
+      var q = $('#shq', box).value;
+      $('#shpicked', box).innerHTML = picked.length ? '<b>' + picked.length + ' picked:</b> ' + picked.map(function (id) { return esc(shortName(P(id))); }).join(', ') : 'Nobody picked yet.';
+      $('#shlist', box).innerHTML = people.filter(function (p) { return matches(p, q); }).slice(0, 80).map(function (p) {
+        return '<label class="check"><input type="checkbox" data-pid="' + p.id + '"' + (picked.indexOf(p.id) >= 0 ? ' checked' : '') + '> <span>' + esc(shortName(p)) +
+          (hasPin(p.id) ? '' : ' <span class="small muted">· no PIN yet</span>') + '</span></label>';
+      }).join('') || '<p class="small muted">Nobody by that name.</p>';
+      $$('[data-pid]', box).forEach(function (c) {
+        c.onchange = function () { var id = c.dataset.pid; picked = picked.filter(function (x) { return x !== id; }); if (c.checked) picked.push(id); draw(); };
+      });
+    }
+    $('#shq', box).oninput = draw; draw();
+    $('#cancel').onclick = closeModal;
+    $('#shsave').onclick = function () {
+      var name = $('#shname', box).value.trim(); if (!name) return toast('Give the album a name');
+      var me = P(meId); if (!me) return toast('Enter your personal PIN first');
+      var id = sh ? sh.id : Core.uid('a');
+      closeModal();
+      var back = S.upReturn; S.upReturn = false; // made from the Share photos screen: go back there with it picked
+      sendSubs([{ type: 'share', by: me.name, byId: me.id, data: { id: id, name: name, members: picked } }], function () {
+        if (!Core.share(st(), id)) return toast('Saved on this phone. The album appears once it has sent.', 5000);
+        if (back) { S.upShare = id; location.hash = '#/upload'; } else location.hash = '#/gallery?share=' + id;
+        render();
+      });
+    };
+  }
+
   function galleryPage(v, r) {
-    var all = photos(), who = r.q.who ? P(r.q.who) : null;
+    var sh = r.q.share ? Core.share(st(), r.q.share) : null;
+    if (r.q.share && !sh) { v.innerHTML = '<p class="empty">That private album is not open on this phone. <a href="#/gallery">Back to the archive</a></p>'; return; }
+    // The main archive shows public photos; each private album shows its own
+    var who = r.q.who ? P(r.q.who) : null; // "See all" of one person's photos includes the private ones you can see
+    var all = photos().filter(function (g) { return sh ? g.shareId === sh.id : (who || !g.shareId); });
     var nSec = all.filter(function (g) { return (g.suggestions || []).length; }).length;
-    v.innerHTML = '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">📤 Share photos</a></div>' +
-      '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' +
+    v.innerHTML = (sh
+      ? '<p><a href="#/gallery">← The archive</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">🔒 ' + esc(sh.name) + '</h1><a class="btn sm" href="#/upload?share=' + esc(sh.id) + '">📤 Add photos</a></div>' +
+        '<p class="small">Private album made by <b>' + esc(Core.nameOf(st(), sh.ownerId)) + '</b>. Only these people can see it: ' +
+        [sh.ownerId].concat(sh.members || []).map(function (id) { return esc(shortName(P(id))); }).join(', ') + ' (and the committee).</p>' +
+        (sh.ownerId === verifiedId() ? '<button class="btn sm ghost" id="shedit">Change name or who can see it</button>' : '')
+      : '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">📤 Share photos</a></div>' +
+        '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' + sharesBox()) +
       '<input id="gq" type="search" placeholder="Search a name or nickname" value="' + esc(who ? shortName(who) : '') + '">' +
       '<div class="row" style="margin:8px 0"><select id="gdec"><option value="">Any decade</option>' + DECADES.map(function (d) { return '<option' + (r.q.decade === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
       '<select id="galb"><option value="">Any album</option>' + Core.ALBUMS.map(function (a) { return '<option' + (r.q.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select></div>' +
@@ -1108,10 +1320,12 @@
       $('#gcount').textContent = list.length + ' of ' + all.length;
       S.gOrder = list.map(function (g) { return g.id; }); // swiping on a photo follows what is shown here
       $('#ggrid').innerHTML = list.length ? list.slice(0, 120).map(function (g) { return thumbBox(g); }).join('') :
-        '<p class="empty">' + (all.length ? 'Nothing matches that.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
+        '<p class="empty">' + (all.length ? 'Nothing matches that.' : sh ? 'No photos in this album yet. <a href="#/upload?share=' + esc(sh.id) + '">Add some</a>.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
       loadFiles($('#ggrid'));
     }
     $('#gq').oninput = draw; $('#gdec').onchange = draw; $('#galb').onchange = draw; if ($('#gsec')) $('#gsec').onchange = draw; draw();
+    wireShares(v);
+    if ($('#shedit')) $('#shedit').onclick = function () { shareEdit(sh); };
   }
 
   /* One photo, large, with who's in it and the buttons */
@@ -1137,6 +1351,7 @@
       (nextId ? '<button class="garrow next" id="gnext" aria-label="Next photo">›</button>' : '') + '</div>' +
       '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
       '<div class="small muted">' + [yearText(g.year), esc(g.album || '')].filter(Boolean).join(' · ') + '</div>' +
+      (g.shareId ? '<p>' + shareBadge(g) + ' <span class="small muted">Private: only the people in this album see it.</span></p>' : '') +
       (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' + (sugTags.length ? '<p class="small muted">Greyed-out names are suggestions. Tap one if you know whether it\'s right.</p>' : '') :
         '<p class="small muted">Nobody tagged yet. Know who\'s in it? Tap "Tag someone / add info".</p>') +
       (g.story ? '<p>' + esc(g.story).replace(/\n/g, '<br>') + '</p>' : '') +
@@ -1153,6 +1368,13 @@
       (g.kind !== 'video' ? '<button class="btn ghost" id="gcopy">Ask for a better copy</button>' : '') +
       (meTagged ? '<button class="btn ghost" id="guntag">That\'s not me / take my tag off</button>' : '') +
       '<button class="btn danger" id="gremove">Ask to remove</button></div>' +
+      (function () { // the person who shared it (or the album's owner) can move it between public and a private album
+        var me = verifiedId(), sh = g.shareId && Core.share(st(), g.shareId);
+        if (!me) return '';
+        if (sh && (g.byId === me || sh.ownerId === me)) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gpublic">Make it public</button> <span class="small muted">The committee checks first</span></p>';
+        if (!g.shareId && g.byId === me && myShares().length) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gprivate">🔒 Move to a private album</button></p>';
+        return '';
+      })() +
       (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: fix details</button><button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
       '</div>';
     loadFiles(v).then(function () {
@@ -1168,6 +1390,22 @@
       saveFile(name, blob, g.kind === 'pdf' ? 'application/pdf' : 'image/jpeg');
     };
     if ($('#gcopy')) $('#gcopy').onclick = function () { askAbout(g, 'copyreq'); };
+    function moveTo(shareId) {
+      var me = P(verifiedId()); if (!me) return;
+      sendSubs([{ type: 'move', by: me.name, byId: me.id, data: { photoId: g.id, shareId: shareId } }], function () {
+        toast(shareId ? 'Moved. Only the people in that album see it now.' : 'Sent. It goes public once the committee has had a look.', 5000); render();
+      });
+    }
+    if ($('#gpublic')) $('#gpublic').onclick = function () {
+      if (confirm('Make this photo public? Everyone with the club PIN will see it, once the committee has had a look.')) moveTo('');
+    };
+    if ($('#gprivate')) $('#gprivate').onclick = function () {
+      var box = modal('<h2>Move to a private album</h2><p class="small">Only the people in the album will see it.</p><select id="gmv">' +
+        myShares().map(function (s) { return '<option value="' + esc(s.id) + '">🔒 ' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+        '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Move it</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+      $('#cancel').onclick = closeModal;
+      $('#ok').onclick = function () { var id = $('#gmv', box).value; closeModal(); moveTo(id); };
+    };
     $('#ginfo').onclick = function () { addInfo(g); };
     $$('[data-tagsug]', v).forEach(function (b) {
       b.onclick = function () {
@@ -1377,8 +1615,9 @@
   }
   function readAsDataUrl(file) { return new Promise(function (res, rej) { var r = new FileReader(); r.onload = function () { res(r.result); }; r.onerror = rej; r.readAsDataURL(file); }); }
   var upItems = []; // what's been picked on the Upload screen (kept while the app is open)
-  function uploadPage(v) {
+  function uploadPage(v, r) {
     var me = S.me && P(S.me.id);
+    if (r && r.q.share) S.upShare = r.q.share;
     if (!me) {
       v.innerHTML = '<h1>Share photos</h1><div class="card"><h2 style="margin-top:0">First, who are you?</h2>' +
         '<p>Every photo shows who shared it, so the committee can ask you for a better copy if someone wants one. Pick yourself in the tree.</p>' +
@@ -1402,6 +1641,10 @@
       '<label>When? (required)</label>' + yearPickers('') +
       '<label for="ualb">Album</label><select id="ualb"><option value="">Pick one (optional)</option>' + Core.ALBUMS.map(function (a) { return '<option>' + esc(a) + '</option>'; }).join('') + '</select>' +
       '<label for="ustory">The story behind them (optional)</label><textarea id="ustory" placeholder="Who, where, what happened…"></textarea>' +
+      '<label for="ushare">Who can see them?</label><select id="ushare"><option value="">Everyone: the public archive</option>' +
+      (isVerified(me.id) ? myShares() : []).map(function (s) { return '<option value="' + esc(s.id) + '"' + (S.upShare === s.id ? ' selected' : '') + '>🔒 Only the private album "' + esc(s.name) + '"</option>'; }).join('') +
+      '<option value="new">🔒 A new private album…</option></select>' +
+      (isVerified(me.id) ? '' : '<p class="small muted">For a private album you\'ll be asked for your personal PIN.</p>') +
       '<label class="check"><input type="checkbox" id="ujun"> There are no recognisable current juniors (under 18) in these</label>' +
       '<p class="small muted">Shared by <b>' + esc(shortName(me)) + '</b>. Photos are made smaller on your phone (good for screens, not for printing). If someone wants a better copy, the committee will ask you.</p>' +
       '<button class="btn block" id="usend">Send to the committee</button></div>' +
@@ -1453,16 +1696,30 @@
       upItems.push({ kind: 'video', url: u, name: 'Video link' }); $('#uvid').value = ''; drawItems();
     };
     drawItems();
+    // Picking a private album needs the personal PIN; "a new private album" makes one first, then comes back here
+    $('#ushare').onchange = function () {
+      var val = this.value, sel = this;
+      if (!val) { S.upShare = ''; return; }
+      sel.value = S.upShare && isVerified(me.id) ? S.upShare : '';
+      requirePin('', function () {
+        if (val === 'new') { S.upReturn = true; shareEdit(null); }
+        else { S.upShare = val; render(); }
+      });
+    };
     $('#usend').onclick = async function () {
       if (!upItems.length) return toast('Pick some photos first');
       var year = getYear(); if (!year) return toast('Pick the decade (and the year if you know it)');
       if (!$('#ujun').checked) return toast('Tick the box to say there are no recognisable current juniors in these', 5000);
+      var shareId = $('#ushare').value;
+      if (shareId === 'new') return toast('Make the new album first');
+      if (shareId && !isVerified(me.id)) return requirePin('', function () { render(); });
       var batch = Core.uid('b'), album = $('#ualb').value, story = $('#ustory').value.trim(), btn = this;
       var items = upItems.map(function (it) {
         var tg = it.tagger ? it.tagger.get() : { tags: it.tags || [], others: !!it.others };
         return { id: Core.uid('g'), batch: batch, kind: it.kind, full: it.full || null, thumb: it.thumb || null, url: it.url || '', name: it.name || '',
-          year: year, album: album, caption: it.caption || '', story: story, tags: tg.tags, others: tg.others, by: me.name, byId: me.id };
+          year: year, album: album, caption: it.caption || '', story: story, tags: tg.tags, others: tg.others, by: me.name, byId: me.id, shareId: shareId || '' };
       });
+      var shName = shareId ? (Core.share(st(), shareId) || {}).name : '';
       btn.disabled = true; btn.textContent = 'Saving…';
       var newbies = newTagPeople(items.map(function (x) { return x.tags; }), me.name, me.id);
       if (newbies.length) Api.queue(newbies);
@@ -1471,7 +1728,8 @@
       } catch (e) { btn.disabled = false; btn.textContent = 'Send to the committee'; return toast('Could not save them on this phone: ' + e.message, 6000); }
       upItems = []; updateChip();
       v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">📸</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
-        '<p>' + (navigator.onLine ? 'Sending now. ' : 'Saved on this phone. They send when you have signal. ') + 'They show in the archive once the committee has had a look.</p>' +
+        '<p>' + (navigator.onLine ? 'Sending now. ' : 'Saved on this phone. They send when you have signal. ') +
+          (shName ? 'They show in your private album "' + esc(shName) + '" once the committee has had a look. Only the people in it will see them.' : 'They show in the archive once the committee has had a look.') + '</p>' +
         '<p class="small muted">Keep the app open until the top says nothing is waiting to send.</p>' +
         '<a class="btn block" href="#/upload">Share more</a><a class="btn block ghost" href="#/gallery">See the archive</a></div>';
       flush();

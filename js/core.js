@@ -6,13 +6,13 @@
      link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
      sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
 var Core = (function () {
-  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote'];
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
   var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
 
   function uid(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
-  function empty() { return { people: [], links: [], subs: [], photos: [] }; }
+  function empty() { return { people: [], links: [], subs: [], photos: [], shares: [] }; }
   function norm(s) { return String(s == null ? '' : s).toLowerCase().replace(/[^a-z0-9 ]/g, '').replace(/\s+/g, ' ').trim(); }
 
   function lev(a, b) {
@@ -37,6 +37,21 @@ var Core = (function () {
   function link(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].id === id) return st.links[i]; return null; }
   function photo(st, id) { var l = st.photos || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
   function sub(st, id) { for (var i = 0; i < st.subs.length; i++) if (st.subs[i].id === id) return st.subs[i]; return null; }
+  /* ---------- private albums and personal PINs ----------
+     share (a private album): { id: a_..., name, ownerId, members: [personId], createdAt }
+     A photo with shareId is seen only by the album's owner and members (and the committee).
+     "who" is the person whose personal PIN this phone has entered (checked by the server); '' if none. */
+  function share(st, id) { var l = st.shares || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+  function inShare(sh, who) { return !!sh && !!who && (sh.ownerId === who || (sh.members || []).indexOf(who) >= 0); }
+  function canSee(st, g, who) { return !g.shareId || inShare(share(st, g.shareId), who); }
+  // A personal PIN: 4 numbers, not an easy one to guess
+  function pinProblem(pin) {
+    pin = String(pin == null ? '' : pin);
+    if (!/^\d{4}$/.test(pin)) return 'Your PIN needs to be 4 numbers';
+    if (/^(\d)\1{3}$/.test(pin) || '0123456789'.indexOf(pin) >= 0 || '9876543210'.indexOf(pin) >= 0 || pin === '1122' || pin === '1212' || pin === '6969')
+      return 'That one is too easy to guess. Pick another.';
+    return '';
+  }
   function seniorLink(st, id) { for (var i = 0; i < st.links.length; i++) if (st.links[i].fresherId === id) return st.links[i]; return null; }
   function fresherLinks(st, id) { return st.links.filter(function (l) { return l.seniorId === id; }); }
   function pendingPerson(st, id) {
@@ -141,6 +156,14 @@ var Core = (function () {
         c.comment = str(d.comment, 600);
         if (!c.tags.length && !c.year && !c.caption && !c.comment && !c.others) throw new Error('Add a name, the year, a caption or a comment first');
         break;
+      case 'share': // make a private album, or change its name or who is in it (the owner only)
+        c.id = cleanId(d.id, 'a'); c.name = str(d.name, 60);
+        if (!c.name) throw new Error('Give the album a name');
+        if (!Array.isArray(d.members) || d.members.length > 150) throw new Error('Pick who can see it');
+        c.members = d.members.map(function (x) { return cleanId(x, 'p'); }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+        break;
+      case 'move': // a photo between public and a private album
+        c.photoId = cleanId(d.photoId, 'g'); c.shareId = d.shareId ? cleanId(d.shareId, 'a') : ''; break;
     }
     if (TYPES.indexOf(raw.type) >= 7 && !raw.byId) throw new Error('Pick who you are first');
     return { type: raw.type, by: str(raw.by, 80) || 'Someone', byId: raw.byId ? cleanId(raw.byId, 'p') : '', data: c };
@@ -177,12 +200,18 @@ var Core = (function () {
     if (!c.kind) throw new Error('Unknown kind of file');
     if (c.kind === 'video') { c.url = str(raw.url, 500); if (!/^https:\/\/\S+$/.test(c.url)) throw new Error('A video link must start with https://'); }
     c.by = str(raw.by, 80) || 'Someone'; c.byId = cleanId(raw.byId, 'p');
+    if (raw.shareId) c.shareId = cleanId(raw.shareId, 'a');
     return c;
   }
-  function addUpload(st, c, now) {
+  var NEED_PIN = 'Enter your personal PIN on this phone first (More > Your personal PIN)';
+  function addUpload(st, c, now, who) {
     st.photos = st.photos || [];
     var ex = photo(st, c.id); if (ex) return ex; // sent twice (patchy signal): keep the first
     if (!person(st, c.byId)) throw new Error('Pick yourself in the tree before sharing photos');
+    if (c.shareId) {
+      if (!share(st, c.shareId)) throw new Error('That private album is no longer there');
+      if (who !== c.byId || !inShare(share(st, c.shareId), who)) throw new Error(NEED_PIN);
+    }
     c.status = 'sending'; c.createdAt = now; st.photos.push(c); return c;
   }
   // A tag can name someone still waiting to be added: approving the tag approves them too.
@@ -244,12 +273,30 @@ var Core = (function () {
 
   function batchPhotos(st, d) { return (st.photos || []).filter(function (p) { return d.ids.indexOf(p.id) >= 0; }); }
 
-  function addSubs(st, list, now) {
+  function addSubs(st, list, now, who) {
     if (!Array.isArray(list) || !list.length) throw new Error('Nothing to send');
     if (list.length > 40) throw new Error('Too many items in one go');
     var cleaned = list.map(clean); // check everything before saving anything
     cleaned.forEach(function (s) {
+      // "verified": sent from a phone that has entered this person's own PIN, so it really is them
+      s.verified = !!who && s.byId === who;
       if (s.type === 'person' && (person(st, s.data.id) || pendingPerson(st, s.data.id))) throw new Error('Duplicate id');
+      var d = s.data, g = d.photoId ? photo(st, d.photoId) : null;
+      // Nobody can do anything with a private photo unless they are in its album
+      if (g && !canSee(st, g, s.verified ? who : '')) throw new Error('That photo is in a private album');
+      if (s.type === 'share') {
+        if (!s.verified) throw new Error(NEED_PIN);
+        var sh = share(st, d.id);
+        if (sh && sh.ownerId !== s.byId) throw new Error('Only the person who made the album can change it');
+      }
+      if (s.type === 'move') {
+        if (!s.verified) throw new Error(NEED_PIN);
+        if (!g) throw new Error('That photo is no longer there');
+        var from = g.shareId ? share(st, g.shareId) : null;
+        if (g.byId !== s.byId && !(from && from.ownerId === s.byId)) throw new Error('Only the person who shared it, or the album owner, can move it');
+        if (d.shareId && !inShare(share(st, d.shareId), who)) throw new Error('You can only move it into an album you are in');
+        if ((g.shareId || '') === d.shareId) throw new Error('It is already there');
+      }
     });
     // The same thing sent again while the first is still waiting (a double tap, a resend) is ignored
     function same(a, b) { return a.type === b.type && a.byId === b.byId && a.by === b.by && JSON.stringify(a.data) === JSON.stringify(b.data); }
@@ -323,8 +370,16 @@ var Core = (function () {
     if (s.type === 'profile' && d.photo) add('info', 'Includes a photo - check it before approving');
     if (s.type === 'remove') add('amber', 'Approving wipes their photo, blurb, nickname and contact details. Their name stays in the tree.');
     if (s.type === 'join') add('info', 'Membership: add to the register once their $30 (or $50) arrives');
+    if (s.type === 'move') {
+      var gm = photo(st, d.photoId), fm = gm && gm.shareId ? share(st, gm.shareId) : null;
+      if (!gm) add('red', 'That photo is no longer there');
+      else if (!d.shareId) add('amber', 'Makes a photo from the private album "' + (fm ? fm.name : '?') + '" public: everyone with the club PIN will see it');
+    }
+    if (s.type === 'profile' && s.byId === d.personId && !s.verified) add('info', 'Their own details, but sent from a phone that has not entered their personal PIN');
     if (s.type === 'photos') {
       add('amber', 'Check there are no recognisable current juniors (under 18)');
+      var sp = batchPhotos(st, d)[0], spa = sp && sp.shareId ? share(st, sp.shareId) : null;
+      if (spa) add('info', 'For the private album "' + spa.name + '" (' + (1 + (spa.members || []).length) + ' people can see it)');
       var nb = []; batchPhotos(st, d).forEach(function (g) { newInTags(st, g.tags).forEach(function (n) { if (nb.indexOf(n) < 0) nb.push(n); }); });
       batchPhotos(st, d).forEach(function (g) { lookalikes(g.tags); });
       if (nb.length) add('info', 'Approving also adds ' + nb.length + ' new ' + (nb.length > 1 ? 'people' : 'person') + ' tagged in them: ' + nb.join(', '));
@@ -436,6 +491,18 @@ var Core = (function () {
       case 'takedown':
         ph = photo(st, d.photoId); if (ph) { ph.status = 'removed'; ph.reviewedAt = now; }
         break;
+      case 'share':
+        st.shares = st.shares || [];
+        var sh = share(st, d.id);
+        var mem = d.members.filter(function (x) { return !!person(st, x) && x !== (sh ? sh.ownerId : s.byId); });
+        if (sh) { sh.name = d.name; sh.members = mem; sh.changedAt = now; }
+        else st.shares.push({ id: d.id, name: d.name, ownerId: s.byId, members: mem, createdAt: now });
+        break;
+      case 'move':
+        ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
+        if (d.shareId && !share(st, d.shareId)) throw new Error('That private album is no longer there');
+        if (d.shareId) ph.shareId = d.shareId; else delete ph.shareId;
+        break;
     }
     s.status = 'approved'; s.reviewedAt = now;
   }
@@ -476,7 +543,10 @@ var Core = (function () {
       var d = s.data, l, safe = false;
       var inTree = !!person(st, s.byId) || s.byId === (s.type === 'person' ? d.id : '');
       if (s.type === 'person') safe = !d.photo && cleanFlags(st, s) && (inTree || d.id === s.byId);
-      else if (s.type === 'profile') safe = d.personId === s.byId && !d.photo && !!person(st, d.personId);
+      // your own details go straight in only from a phone that has entered your personal PIN
+      else if (s.type === 'profile') safe = d.personId === s.byId && !!s.verified && !d.photo && !!person(st, d.personId);
+      else if (s.type === 'share') safe = !!s.verified; // checked in addSubs: a new album, or the owner changing theirs
+      else if (s.type === 'move') safe = !!s.verified && !!d.shareId; // into a private album; making one public waits for the committee
       else if (s.type === 'link') safe = inTree && !hasLevel(st, s, 'red') && !hasLevel(st, s, 'amber') && personOk(st, d.seniorId) && personOk(st, d.fresherId);
       else if (s.type === 'confirm') safe = inTree && !!link(st, d.linkId);
       else if (s.type === 'dispute') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
@@ -531,9 +601,9 @@ var Core = (function () {
   }
 
   /* ---------- what each kind of user gets to see ---------- */
-  function view(st, admin) {
+  function view(st, admin, who) {
     var copy = JSON.parse(JSON.stringify(st));
-    copy.photos = copy.photos || [];
+    copy.photos = copy.photos || []; copy.shares = copy.shares || [];
     // Nobody sees contact details on people in the tree, the committee included (they are in the membership register)
     copy.people.forEach(function (p) { delete p.email; delete p.phone; delete p.showContact; });
     copy.subs.forEach(function (s) { if (s.type !== 'join' && s.data) { delete s.data.email; delete s.data.phone; delete s.data.showContact; } });
@@ -548,6 +618,10 @@ var Core = (function () {
       delete p.email; delete p.phone; delete p.showContact;
       delete p.joinedAt;
     });
+    delete copy.pinInfo; // when, and from which phone, PINs were set: committee only
+    // Private albums: only the people in them see them, or their photos (the committee sees everything)
+    copy.photos = copy.photos.filter(function (g) { return canSee(st, g, who); });
+    copy.shares = copy.shares.filter(function (sh) { return inShare(sh, who); });
     // Members see approved photos only; for "My uploads" they get the status of the others, without the files
     copy.photoStatus = copy.photos.filter(function (g) { return g.status !== 'approved' && g.status !== 'sending'; }).map(function (g) {
       return { id: g.id, byId: g.byId, status: g.status, reason: g.reason || '', kind: g.kind, caption: g.caption || g.name || '', createdAt: g.createdAt };
@@ -564,6 +638,7 @@ var Core = (function () {
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, pendingPerson: pendingPerson, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
     autoApprove: autoApprove, approveAll: approveAll,
+    share: share, inShare: inShare, canSee: canSee, pinProblem: pinProblem,
     photo: photo, decadeOf: decadeOf, SUG_KINDS: SUG_KINDS, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,
     MAX_PHOTO: MAX_PHOTO
   };

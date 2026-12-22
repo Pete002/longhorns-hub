@@ -52,7 +52,7 @@ var Api = (function () {
     return st;
   }
   function demoLoad() {
-    try { var s = JSON.parse(localStorage.getItem(DEMO_KEY)); if (s && s.people) { s.photos = s.photos || []; return s; } } catch (e) {}
+    try { var s = JSON.parse(localStorage.getItem(DEMO_KEY)); if (s && s.people) { s.photos = s.photos || []; s.shares = s.shares || []; return s; } } catch (e) {}
     var st = demoSeed(); demoSave(st); return st;
   }
   function demoSave(st) { localStorage.setItem(DEMO_KEY, JSON.stringify(st)); }
@@ -66,47 +66,96 @@ var Api = (function () {
   ];
   var demoFiles = {};
   function demoThumbs() { try { return JSON.parse(localStorage.getItem('lh-demo-thumbs')) || {}; } catch (e) { return {}; } }
-  function viewOf(st, admin) { var v = Core.view(st, admin); v.donors = DEMO_DONORS; return v; }
+  function viewOf(st, admin, who) { var v = Core.view(st, admin, who); v.donors = DEMO_DONORS; return v; }
+
+  /* Personal PINs in demo mode: kept in this browser (lightly scrambled, made-up data only).
+     The real ones are kept scrambled by the server (backend/Code.gs). */
+  var PIN_KEY = 'lh-demo-pins', tries = {};
+  function demoPins() { try { return JSON.parse(localStorage.getItem(PIN_KEY)) || {}; } catch (e) { return {}; } }
+  function demoHash(id, pin) { var h = 7; String(id + '|' + pin).split('').forEach(function (c) { h = (h * 31 + c.charCodeAt(0)) % 2147483647; }); return String(h); }
+  function demoCheck(id, pin) {
+    var r = demoPins()[id]; if (!r) return 'none';
+    var t = tries[id] || { n: 0, until: 0 };
+    if (t.until > Date.now()) return 'locked';
+    if (demoHash(id, pin) === r.h) { delete tries[id]; return 'ok'; }
+    t.n++; if (t.n >= 5) { t.until = Date.now() + 600000; t.n = 0; } tries[id] = t;
+    return t.until > Date.now() ? 'locked' : 'wrong';
+  }
+  function viewWithPins(st, admin, who) {
+    var v = viewOf(st, admin, who), pins = demoPins();
+    v.pinIds = Object.keys(pins);
+    if (admin) { v.pinInfo = {}; v.pinIds.forEach(function (id) { v.pinInfo[id] = { at: pins[id].at, prev: pins[id].prev || '' }; }); }
+    return v;
+  }
 
   // Same shape as the Apps Script handler in backend/Code.gs
   function demoHandle(req) {
     var pins = CONFIG.demoPins, isAdmin = req.pin === pins.admin, isMember = isAdmin || req.pin === pins.club;
     if (!isMember) return { ok: false, error: 'pin' };
     var st = demoLoad(), now = new Date().toISOString(), res = { ok: true, admin: isAdmin };
-    if (req.action === 'data') { res.data = viewOf(st, false); return res; }
+    var who = '', checked = '';
+    if (req.me && req.mpin) { checked = demoCheck(req.me, req.mpin); if (checked === 'ok') who = req.me; }
+    if (checked) res.verified = checked === 'ok' ? true : checked;
+    if (req.action === 'data') { res.data = viewWithPins(st, false, who); return res; }
+    if (req.action === 'checkpin') return { ok: true, result: demoCheck(req.pid, req.ppin) };
+    if (req.action === 'setpin') {
+      var all = demoPins(), pid = String(req.pid || ''), problem = Core.pinProblem(req.ppin);
+      if (!(Core.person(st, pid) || Core.pendingPerson(st, pid))) return { ok: false, error: 'not-in-tree' };
+      if (problem) return { ok: false, error: problem };
+      if (req.ppin === pins.club || req.ppin === pins.admin) return { ok: false, error: 'Pick a different number to the club PIN' };
+      if (all[pid]) return { ok: false, error: 'taken' };
+      all[pid] = { h: demoHash(pid, req.ppin), at: now };
+      if (req.prev && req.prev !== pid) all[pid].prev = Core.nameOf(st, req.prev);
+      localStorage.setItem(PIN_KEY, JSON.stringify(all));
+      return { ok: true, data: viewWithPins(st, false, pid) };
+    }
     if (req.action === 'files') { // demo: small copies kept in this browser, big ones only until the page reloads
       res.files = {}; var ok = {};
-      st.photos.forEach(function (g) { if (g.status === 'approved' || (isAdmin && g.status !== 'sending')) { ok[g.fileId] = g; ok[g.thumbId] = g; } });
+      st.photos.forEach(function (g) { if (isAdmin ? g.status !== 'sending' : g.status === 'approved' && Core.canSee(st, g, who)) { ok[g.fileId] = g; ok[g.thumbId] = g; } });
       (req.ids || []).forEach(function (id) { var g = ok[id]; if (g) res.files[id] = demoFiles[id] || demoThumbs()[g.thumbId] || ''; });
       return res;
     }
     if (req.action === 'upload') {
       var rec = Core.cleanUpload(req.photo);
       if (!Core.photo(st, rec.id)) {
+        Core.addUpload({ people: st.people, shares: st.shares || [], photos: [] }, JSON.parse(JSON.stringify(rec)), now, who);
         if (rec.kind !== 'video') { rec.fileId = 'df_' + rec.id; demoFiles[rec.fileId] = req.photo.full; }
         if (rec.kind === 'photo') { rec.thumbId = 'dt_' + rec.id; var th = demoThumbs(); th[rec.thumbId] = req.photo.thumb; localStorage.setItem('lh-demo-thumbs', JSON.stringify(th)); }
-        Core.addUpload(st, rec, now); demoSave(st);
+        Core.addUpload(st, rec, now, who); demoSave(st);
       }
-      return { ok: true, id: rec.id };
+      return { ok: true, id: rec.id, verified: res.verified };
     }
-    if (req.action === 'submit') { res.ids = Core.addSubs(st, req.subs, now); res.auto = Core.autoApprove(st, res.ids, now); }
+    if (req.action === 'submit') { res.ids = Core.addSubs(st, req.subs, now, who); res.auto = Core.autoApprove(st, res.ids, now); }
     else {
       if (!isAdmin) return { ok: false, error: 'admin' };
-      if (req.action !== 'admin') res.result = Core.adminAction(st, req, now);
+      if (req.action === 'clearpin') { var ap = demoPins(); delete ap[req.id]; delete tries[req.id]; localStorage.setItem(PIN_KEY, JSON.stringify(ap)); }
+      else if (req.action !== 'admin') res.result = Core.adminAction(st, req, now);
     }
     demoSave(st);
-    res.data = viewOf(st, isAdmin);
+    res.data = viewWithPins(st, isAdmin, who);
     return res;
   }
 
+  /* Who this phone has proved it is: the member whose personal PIN was entered here ({ id, pin }).
+     It goes with every request, so the server knows which private albums to show and that "my details" really are theirs. */
+  var VER_KEY = 'lh-verified';
+  function verified() { try { return JSON.parse(localStorage.getItem(VER_KEY)) || null; } catch (e) { return null; } }
+  function setVerified(v) { if (v) localStorage.setItem(VER_KEY, JSON.stringify(v)); else localStorage.removeItem(VER_KEY); }
   async function call(body) {
+    var v = verified();
+    if (v && v.id && body.action !== 'checkpin' && body.action !== 'setpin') { body.me = v.id; body.mpin = v.pin; }
+    var res;
     if (isDemo) {
       await new Promise(function (r) { setTimeout(r, 150); });
-      try { return JSON.parse(JSON.stringify(demoHandle(body))); } catch (e) { return { ok: false, error: e.message }; }
+      try { res = JSON.parse(JSON.stringify(demoHandle(body))); } catch (e) { return { ok: false, error: e.message }; }
+    } else {
+      var r = await fetch(CONFIG.apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
+      if (!r.ok) throw new Error('Server said ' + r.status);
+      res = await r.json();
     }
-    var r = await fetch(CONFIG.apiUrl, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body) });
-    if (!r.ok) throw new Error('Server said ' + r.status);
-    return r.json();
+    // The committee cleared this PIN (or it changed): forget it here, so the app asks again when it is needed
+    if (res && (res.verified === 'wrong' || res.verified === 'none') && v && verified() && verified().id === v.id) setVerified(null);
+    return res;
   }
 
   /* Outbox: submissions wait here until they reach the server, so nothing is lost without signal. */
@@ -210,5 +259,6 @@ var Api = (function () {
 
   return { call: call, isDemo: isDemo, queue: queue, flush: flush, outbox: outbox,
     queuePhotos: queuePhotos, countPhotos: countPhotos, photosWaiting: function () { return photoWaiting; }, files: files,
-    resetDemo: function () { localStorage.removeItem(DEMO_KEY); } };
+    verified: verified, setVerified: setVerified,
+    resetDemo: function () { localStorage.removeItem(DEMO_KEY); localStorage.removeItem(PIN_KEY); localStorage.removeItem(VER_KEY); } };
 })();
