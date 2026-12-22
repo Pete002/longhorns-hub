@@ -85,7 +85,11 @@
     try {
       var res = await Api.call({ action: 'data', pin: S.pin });
       if (!res.ok) { if (res.error === 'pin') return lockOut(); if (!quiet) toast(res.error); return; }
-      S.data = res.data; store.set('lh-cache', S.data); render();
+      S.data = res.data; store.set('lh-cache', S.data);
+      // Committee phone: the approvals list may have changed elsewhere (e.g. approved or rejected from the email),
+      // so load it again rather than showing the old one
+      if (S.adminPin && route().page !== 'admin') S.admin = null;
+      render();
     } catch (e) { if (!quiet) toast('No signal - showing the last copy saved on this device'); }
   }
   var flushing = false;
@@ -109,6 +113,13 @@
     try { res = await Api.call(body); } catch (e) { toast('No signal - try again when you are online'); return null; }
     if (!res.ok) {
       if (res.error === 'pin' || res.error === 'admin') { S.adminPin = ''; store.del('lh-admin-pin'); S.admin = null; toast('Admin PIN not accepted'); render(); return null; }
+      if (/already been dealt with|no longer there/.test(res.error || '') && body.action !== 'admin') {
+        // done elsewhere already (from the email or another phone): fetch the fresh list so it drops off here
+        toast('Already done (maybe from the email). Updating the list.', 4000);
+        var again = await adminCall({ action: 'admin' });
+        if (again) render();
+        return null;
+      }
       toast(res.error, 6000); return null;
     }
     S.admin = res.data;
