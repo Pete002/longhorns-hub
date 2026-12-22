@@ -881,8 +881,6 @@
       var bits = [];
       if (x.nickname) bits.push('Nickname(s): ' + nickList(x));
       if (x.blurb) bits.push('Blurb: ' + esc(x.blurb));
-      if (x.email) bits.push('Email: ' + esc(x.email));
-      if (x.phone) bits.push('Phone: ' + esc(x.phone));
 
       if (x.deceased) bits.push('Passed away');
       if (x.seniorState) bits.push(x.seniorState === 'looking' ? 'No senior yet: looking for one' : 'Orphan: not sure who their senior was');
@@ -987,8 +985,7 @@
     function draw() {
       var q = $('#aq').value, list = d.people.filter(function (p) { return matches(p, q); }).sort(byName);
       $('#alist').innerHTML = '<p class="small muted">' + list.length + ' people. Tap to edit.</p><ul class="plist">' + list.map(function (p) {
-        return '<li><a href="#" data-edit="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + nick(p) + memBadge(p) +
-          ((p.email || p.phone) ? ' <span class="badge">in register</span>' : '') + '</span></a></li>';
+        return '<li><a href="#" data-edit="' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + nick(p) + memBadge(p) + '</span></a></li>';
       }).join('') + '</ul>';
       $$('[data-edit]', t).forEach(function (a) { a.onclick = function (e) { e.preventDefault(); editPerson(a.dataset.edit); }; });
     }
@@ -1005,9 +1002,7 @@
       '<label>Blurb</label><textarea id="e-blurb">' + esc(p.blurb) + '</textarea>' +
       '<label>Photo</label><div id="e-prev">' + (p.photo ? photoImg(p.photo, 'thumb') : '<span class="muted small">No photo</span>') + '</div>' +
       '<div class="row"><input id="e-photo" type="file" accept="image/*">' + (p.photo ? '<button class="btn sm danger" id="e-nophoto" type="button">Remove photo</button>' : '') + '</div>' +
-      '<label>Email</label><input id="e-email" type="email" value="' + esc(p.email) + '">' +
-      '<label>Phone</label><input id="e-phone" type="tel" value="' + esc(p.phone) + '">' +
-      '<p class="small muted">From the membership register. Never shown to members.</p>' +
+      '<p class="small muted">Contact details are not kept in the tree. They are in the membership applications (the register).</p>' +
       '<label class="check"><input id="e-dec" type="checkbox" ' + (p.deceased ? 'checked' : '') + '> In Memoriam</label>' +
       '<label>Senior status (when none is recorded)</label><select id="e-ss">' + opts([['', 'Not said'], ['looking', 'Looking for a senior'], ['unknown', 'Orphan: not sure who']], p.seniorState) + '</select>' +
       '<label>Fresher status (when none are recorded)</label><select id="e-fs">' + opts([['', 'Not said'], ['none', 'No freshers yet'], ['open', 'Keen to take a fresher']], p.freshersState) + '</select>' +
@@ -1023,8 +1018,7 @@
       b.onclick = async function () { if (!confirm('Take this link out of the tree?')) return; if (await adminCall({ action: 'deleteLink', id: b.dataset.dellink })) { toast('Link taken out'); editPerson(id); render(); } };
     });
     $('#e-save', box).onclick = async function () {
-      var f = { name: $('#e-name', box).value, nickname: $('#e-nick', box).value, blurb: $('#e-blurb', box).value, email: $('#e-email', box).value,
-        phone: $('#e-phone', box).value, showContact: false, deceased: $('#e-dec', box).checked,
+      var f = { name: $('#e-name', box).value, nickname: $('#e-nick', box).value, blurb: $('#e-blurb', box).value, deceased: $('#e-dec', box).checked,
         seniorState: $('#e-ss', box).value, freshersState: $('#e-fs', box).value };
       if (newPhoto !== undefined) f.photo = newPhoto;
       if (await adminCall({ action: 'editPerson', id: id, fields: f })) { toast('Saved'); closeModal(); render(); }
@@ -1045,16 +1039,16 @@
   function adminBackup(t, d) {
     var today = new Date().toISOString().slice(0, 10);
     t.innerHTML = '<div class="card"><p>Save these to OneDrive › Vikings_Longhorns › <b>Fresher_Tree</b>. ' +
-      'The people file includes private contact details, so keep it in the committee folder only.</p>' +
+      'Keep them in the committee folder.</p>' +
       '<button class="btn block" id="b-people">People (CSV for Excel)</button>' +
       '<button class="btn block" id="b-links">Fresher links (CSV for Excel)</button>' +
       '<button class="btn block ghost" id="b-json">Full backup (JSON)</button>' +
       '<p class="small muted">' + d.people.length + ' people · ' + d.links.length + ' links</p></div>';
     $('#b-people').onclick = function () {
-      saveFile(today + '_Longhorns_Fresher-Tree_People.csv', csv([['Name', 'Nickname', 'Email', 'Phone', 'Show contact', 'In Memoriam', 'Senior', 'Freshers', 'Added by']].concat(
+      saveFile(today + '_Longhorns_Fresher-Tree_People.csv', csv([['Name', 'Nickname', 'In Memoriam', 'Senior', 'Freshers', 'Added by']].concat(
         d.people.slice().sort(byName).map(function (p) {
           var sl = Core.seniorLink(d, p.id);
-          return [p.name, p.nickname, p.email, p.phone, p.showContact ? 'Yes' : 'No', p.deceased ? 'Yes' : '', sl ? Core.nameOf(d, sl.seniorId) : '',
+          return [p.name, p.nickname, p.deceased ? 'Yes' : '', sl ? Core.nameOf(d, sl.seniorId) : '',
             Core.fresherLinks(d, p.id).map(function (l) { return Core.nameOf(d, l.fresherId); }).join('; '), p.createdBy];
         }))), 'text/csv');
     };

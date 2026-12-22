@@ -348,7 +348,8 @@ var Core = (function () {
 
   /* ---------- admin actions ---------- */
   function applyProfile(p, d) {
-    ['name', 'nickname', 'blurb', 'email', 'phone', 'photo', 'showContact', 'deceased', 'seniorState', 'freshersState'].forEach(function (k) {
+    delete p.email; delete p.phone; delete p.showContact; // never kept on people in the tree
+    ['name', 'nickname', 'blurb', 'photo', 'deceased', 'seniorState', 'freshersState'].forEach(function (k) {
       if (d[k] !== undefined && !(k === 'name' && !d[k])) p[k] = d[k];
     });
   }
@@ -397,13 +398,12 @@ var Core = (function () {
         break;
       case 'remove':
         p = person(st, d.personId); if (!p) throw new Error('That person is no longer in the tree');
-        p.photo = ''; p.blurb = ''; p.nickname = ''; p.email = ''; p.phone = ''; p.showContact = false; p.removed = true;
+        p.photo = ''; p.blurb = ''; p.nickname = ''; delete p.email; delete p.phone; delete p.showContact; p.removed = true;
         break;
       case 'join':
         p = d.personId ? person(st, d.personId) : null;
         if (!p) { p = { id: uid('p'), name: d.name, createdBy: s.by, createdAt: now }; st.people.push(p); }
-        if (d.email) p.email = d.email;
-        if (d.phone) p.phone = d.phone;
+        // Their email and phone stay on the application itself (the treasurer's register), not on the tree
         p.joinedAt = now;
         break;
       case 'photos':
@@ -534,6 +534,9 @@ var Core = (function () {
   function view(st, admin) {
     var copy = JSON.parse(JSON.stringify(st));
     copy.photos = copy.photos || [];
+    // Nobody sees contact details on people in the tree, the committee included (they are in the membership register)
+    copy.people.forEach(function (p) { delete p.email; delete p.phone; delete p.showContact; });
+    copy.subs.forEach(function (s) { if (s.type !== 'join' && s.data) { delete s.data.email; delete s.data.phone; delete s.data.showContact; } });
     if (admin) {
       copy.photos = copy.photos.filter(function (g) { return g.status !== 'sending'; });
       var reviewed = copy.subs.filter(function (s) { return s.status !== 'pending'; }).slice(-150);
