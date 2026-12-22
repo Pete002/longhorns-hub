@@ -60,7 +60,17 @@
   }
   function matches(p, q) { q = Core.norm(q); return !q || Core.norm(p.name).indexOf(q) >= 0 || Core.norm(p.nickname).indexOf(q) >= 0; }
   function byName(a, b) { return String(a.name).localeCompare(String(b.name)); }
-  function byYear(a, b) { return String(a.year || '9999').localeCompare(String(b.year || '9999')); }
+  // Freshers sit under their senior in the order they became a fresher. "1997?", "around 1994" and "94" all count;
+  // no year (or "not sure") goes last. Same year: by name.
+  function yearNum(y) {
+    var s = String(y || ''), m = /(19|20)\d\d/.exec(s);
+    if (m) return +m[0];
+    m = /\b(\d\d)\b/.exec(s);
+    return m ? (+m[1] > 40 ? 1900 : 2000) + +m[1] : 9999;
+  }
+  function byYear(a, b) {
+    return (yearNum(a.year) - yearNum(b.year)) || Core.nameOf(st(), a.fresherId).localeCompare(Core.nameOf(st(), b.fresherId));
+  }
 
   /* ---------- status chip ---------- */
   function updateChip() {
@@ -293,7 +303,7 @@
     var d = st(), p = P(id), kids = Core.fresherLinks(d, id).sort(byYear);
     var sl = Core.seniorLink(d, id);
     var chip = '<a class="node' + (id === focus ? ' focus' : '') + '" href="#/p/' + id + '">' + avatar(p, 'xs') +
-      '<span>' + esc(shortName(p)) + (sl && sl.year ? ' <small>' + esc(sl.year) + '</small>' : '') + '</span></a>';
+      '<span>' + esc(shortName(p)) + (sl ? (sl.year ? ' <small class="yr">' + esc(sl.year) + '</small>' : ' <small class="yr none">year?</small>') : '') + '</span></a>';
     var collapsed = depth >= openDepth && kids.length;
     var html = '<li class="' + (collapsed ? 'collapsed' : '') + '"><div class="node-row">' +
       '<button class="toggle' + (kids.length ? '' : ' none') + '" data-toggle aria-label="Show or hide freshers">' + (kids.length ? (collapsed ? '+' + Core.countBelow(d, id) : '−') : '') + '</button>' + chip + '</div>';
@@ -341,8 +351,9 @@
     function relRow(l, otherId, role) {
       var o = P(otherId);
       return '<div class="rel">' + avatar(o) + '<div class="who"><a href="#/p/' + otherId + '">' + esc(o ? o.name : '?') + '</a>' + nick(o) + memBadge(o) +
-        '<div class="small muted">' + role + (l.year ? ' · ' + esc(l.year) : '') + (l.note ? ' · ' + esc(l.note) : '') + '</div>' +
+        '<div class="small muted">' + role + ' · ' + (l.year ? '<b>' + esc(l.year) + '</b>' : 'year not known') + (l.note ? ' · ' + esc(l.note) : '') + '</div>' +
         '<div class="acts">' + linkBadge(l) +
+        '<button class="btn sm ghost" data-year="' + l.id + '">' + (l.year ? 'Fix year' : 'Add year') + '</button>' +
         (!l.confirmed ? '<button class="btn sm good" data-confirm="' + l.id + '">Yes, that\'s right</button>' : '') +
         '<button class="btn sm ghost" data-dispute="' + l.id + '">That\'s not right</button></div></div></div>';
     }
@@ -366,6 +377,7 @@
     $$('[data-confirm]', v).forEach(function (b) { b.onclick = function () { confirmLink(b.dataset.confirm); }; });
     $$('[data-dispute]', v).forEach(function (b) { b.onclick = function () { disputeLink(b.dataset.dispute); }; });
     $$('[data-rel]', v).forEach(function (b) { b.onclick = function () { relEdit(p, b.dataset.rel); }; });
+    $$('[data-year]', v).forEach(function (b) { b.onclick = function () { yearEdit(b.dataset.year); }; });
     $('#remove').onclick = function () { removeMe(p); };
     if ($('#admin-edit')) $('#admin-edit').onclick = async function () { if (!S.admin) await adminCall({ action: 'admin' }); if (S.admin) editPerson(p.id); };
   }
@@ -453,6 +465,26 @@
         ? { seniorId: o.id, fresherId: p.id, year: yr, note: '' } : { seniorId: p.id, fresherId: o.id, year: yr, note: '' } });
       $('#ok').disabled = true;
       sendSubs(subs, function () { render(); });
+      closeModal();
+    };
+  }
+  // The year someone became a fresher (it sets the order freshers sit in under their senior)
+  function yearEdit(linkId) {
+    var l = Core.link(st(), linkId); if (!l) return;
+    var box = modal('<h2>' + (l.year ? 'Fix the year' : 'Add the year') + '</h2><p><b>' + esc(linkText(l)) + '</b></p>' +
+      '<fieldset class="fs-who"><legend>You (the one sending this)</legend>' + whoBlock() + '</fieldset>' +
+      '<label for="yr">Year they became a fresher</label><input id="yr" type="text" inputmode="numeric" placeholder="e.g. 1994 or 1994?" value="' + esc(l.year || '') + '">' +
+      '<p class="small muted">' + (l.year ? 'Only the senior or the fresher can change a year that is already there.' : 'It shows straight away.') + ' Freshers sit under their senior in year order.</p>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    var who = wirePicker($('.picker', box), S.me);
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = who.get(); if (!me) return toast('Pick who you are first');
+      var y = $('#yr').value.trim(); if (!y) return toast('Type the year');
+      if (y === l.year) return closeModal();
+      var extra = [], byId = resolveMe(me, extra);
+      if (l.year && byId !== l.seniorId && byId !== l.fresherId) return toast('Only ' + Core.nameOf(st(), l.seniorId) + ' or ' + Core.nameOf(st(), l.fresherId) + ' can change the year');
+      sendSubs(extra.concat([{ type: 'link', by: me.name, byId: byId, data: { seniorId: l.seniorId, fresherId: l.fresherId, year: y, note: '' } }]), function () { render(); });
       closeModal();
     };
   }

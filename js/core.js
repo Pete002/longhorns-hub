@@ -306,7 +306,8 @@ var Core = (function () {
       if (ex && ex.seniorId === d.seniorId) add('info', 'Already in the tree - approving adds this as another vouch');
       else if (ex) add('red', fr + ' already has ' + nameOf(st, ex.seniorId) + ' as senior. Approving replaces that.');
       if (isBelow(st, d.fresherId, d.seniorId)) add('red', 'Loop: ' + sn + ' is already below ' + fr + ' in the tree');
-      st.subs.forEach(function (o) {
+      // A rival waiting claim matters only when this one would set the senior (not when it just adds a year to the one there)
+      if (!(ex && ex.seniorId === d.seniorId)) st.subs.forEach(function (o) {
         if (o.id !== s.id && o.status === 'pending' && o.type === 'link' && o.data.fresherId === d.fresherId && o.data.seniorId !== d.seniorId && knownOrPending(o.data.seniorId))
           add('amber', 'Another waiting submission says ' + fr + "'s senior is " + nameOf(st, o.data.seniorId));
       });
@@ -377,7 +378,7 @@ var Core = (function () {
         l = seniorLink(st, d.fresherId);
         if (l && l.seniorId === d.seniorId) {
           if (part) l.confirmed = true;
-          if (!l.year && d.year) l.year = d.year;
+          if (d.year && (!l.year || part)) l.year = d.year; // anyone can fill a missing year; only the pair can change one
           if (!l.note && d.note) l.note = d.note;
         } else {
           if (l) st.links.splice(st.links.indexOf(l), 1);
