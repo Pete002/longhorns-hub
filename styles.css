@@ -134,6 +134,11 @@ legend { font-weight: 700; color: var(--navy); padding: 0 6px; }
 .badge.ok { background: #E3F4E8; color: var(--green); }
 .badge.others { background: #FFF4D6; color: var(--amber); }
 .badge.mem { background: #ECEAF4; color: #4A3F73; }
+/* Private albums and personal PINs */
+.badge.priv { background: #EDE7F6; color: #4A2C8A; text-decoration: none; }
+.shlist { max-height: 46vh; overflow-y: auto; border: 1px solid #DCE8F2; border-radius: 10px; padding: 4px 10px; }
+.shlist .check { padding: 4px 0; }
+input.pinbox { font-size: 1.4rem; letter-spacing: .4em; max-width: 9em; text-align: center; }
 
 .profile-head { display: flex; gap: 16px; align-items: center; }
 .profile-head h1 { margin: 0; }
