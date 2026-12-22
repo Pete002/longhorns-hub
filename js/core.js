@@ -307,7 +307,7 @@ var Core = (function () {
       else if (ex) add('red', fr + ' already has ' + nameOf(st, ex.seniorId) + ' as senior. Approving replaces that.');
       if (isBelow(st, d.fresherId, d.seniorId)) add('red', 'Loop: ' + sn + ' is already below ' + fr + ' in the tree');
       st.subs.forEach(function (o) {
-        if (o.id !== s.id && o.status === 'pending' && o.type === 'link' && o.data.fresherId === d.fresherId && o.data.seniorId !== d.seniorId)
+        if (o.id !== s.id && o.status === 'pending' && o.type === 'link' && o.data.fresherId === d.fresherId && o.data.seniorId !== d.seniorId && knownOrPending(o.data.seniorId))
           add('amber', 'Another waiting submission says ' + fr + "'s senior is " + nameOf(st, o.data.seniorId));
       });
       var part = s.byId && (s.byId === d.seniorId || s.byId === d.fresherId);
@@ -446,6 +446,12 @@ var Core = (function () {
       if (p.status === 'pending') { p.status = 'rejected'; p.reviewedAt = now; if (reason) p.reason = str(reason, 200); }
     });
     s.status = 'rejected'; s.reviewedAt = now;
+    // Turning down a new person also turns down the waiting links that needed them, so nothing is left stuck
+    if (s.type === 'person') (st.subs || []).forEach(function (o) {
+      if (o.status === 'pending' && o.type === 'link' && (o.data.seniorId === s.data.id || o.data.fresherId === s.data.id) && !person(st, s.data.id)) {
+        o.status = 'rejected'; o.reviewedAt = now;
+      }
+    });
   }
   function hasLevel(st, s, level) { return flags(st, s).some(function (f) { return f.level === level; }); }
   /* What goes straight in, so the committee only has to look at photos and changes to other people's details:

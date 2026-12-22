@@ -353,9 +353,9 @@
       ' · ' + Core.countBelow(d, p.id) + ' in their line</div></div></div>' +
       (p.blurb ? '<p style="margin-top:12px">' + esc(p.blurb) + '</p>' : '') + contact + '</div>' + photoStrip(p) +
       '<div class="card"><h2 style="margin-top:0">Senior</h2>' + (sl ? relRow(sl, sl.seniorId, 'Senior') : '<p>' + seniorStateText(p) + '</p>') +
-      '<a class="btn sm ghost" href="#/add?about=' + p.id + '">' + (sl ? 'Fix their senior' : 'Add their senior') + '</a></div>' +
+      '<button class="btn sm ghost" data-rel="senior">' + (sl ? 'Change their senior' : 'Add their senior') + '</button></div>' +
       '<div class="card"><h2 style="margin-top:0">Freshers</h2>' + (fl.length ? fl.map(function (l) { return relRow(l, l.fresherId, 'Fresher'); }).join('') : '<p>' + freshersStateText(p) + '</p>') +
-      '<a class="btn sm ghost" href="#/add?about=' + p.id + '">Add a fresher</a></div>' +
+      '<button class="btn sm ghost" data-rel="fresher">Add a fresher</button></div>' +
       '<div class="card"><h2 style="margin-top:0">Their line</h2><div class="tree-wrap">' +
       (chain.length ? '<div class="lineage">' + chain.map(function (id) { var o = P(id); return '<div class="node-row"><span class="toggle none"></span><a class="node" href="#/p/' + id + '">' + avatar(o, 'xs') + '<span>' + esc(shortName(o)) + '</span></a></div><div class="up">↓</div>'; }).join('') + '</div>' : '') +
       '<ul class="tree">' + nodeHtml(p.id, p.id, 0, 4) + '</ul></div></div>' +
@@ -365,6 +365,7 @@
     wireToggles(v); loadFiles(v);
     $$('[data-confirm]', v).forEach(function (b) { b.onclick = function () { confirmLink(b.dataset.confirm); }; });
     $$('[data-dispute]', v).forEach(function (b) { b.onclick = function () { disputeLink(b.dataset.dispute); }; });
+    $$('[data-rel]', v).forEach(function (b) { b.onclick = function () { relEdit(p, b.dataset.rel); }; });
     $('#remove').onclick = function () { removeMe(p); };
     if ($('#admin-edit')) $('#admin-edit').onclick = async function () { if (!S.admin) await adminCall({ action: 'admin' }); if (S.admin) editPerson(p.id); };
   }
@@ -419,6 +420,39 @@
       var c = $('#cmt').value.trim(); if (!c) return toast('Say what is wrong so the committee can fix it');
       var extra = [], byId = resolveMe(me, extra);
       sendSubs(extra.concat([{ type: 'dispute', by: me.name, byId: byId, data: { linkId: linkId, comment: c } }]));
+      closeModal();
+    };
+  }
+  // Add or change someone's senior, or add a fresher, straight from their page
+  function relEdit(p, role) {
+    var d = st(), sl = role === 'senior' ? Core.seniorLink(d, p.id) : null, nm = shortName(p), whoPick, relPick;
+    var box = modal('<h2>' + (role === 'senior' ? (sl ? 'Change ' : 'Add ') + esc(nm) + '\'s senior' : 'Add a fresher for ' + esc(nm)) + '</h2>' +
+      '<fieldset class="fs-who"><legend>You (the one sending this)</legend>' + whoBlock() + '</fieldset>' +
+      '<fieldset class="' + (role === 'senior' ? 'fs-sen' : 'fs-fre') + '"><legend>' + (role === 'senior' ? esc(nm) + '\'s senior' : esc(nm) + '\'s fresher') + '</legend>' +
+      pickerHtml('rel', role === 'senior' ? 'Senior\'s name or nickname' : 'Fresher\'s name or nickname') +
+      '<label for="rel-year">Year</label><input id="rel-year" type="text" inputmode="numeric" placeholder="e.g. 1998 or not sure"></fieldset>' +
+      '<p class="small muted">' + (sl ? 'This replaces ' + esc(Core.nameOf(d, sl.seniorId)) + ' as senior, so the committee checks it first.'
+        : 'It shows in the tree straight away. If the name looks like someone already in the tree, the committee checks it first.') + '</p>' +
+      '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Send</button><button class="btn ghost" id="cancel">Cancel</button></div>');
+    function typedNew() { // a new "you" typed above can also be picked below, and the other way round
+      return [whoPick && whoPick.peek(), relPick && relPick.peek()].filter(function (x) { return x && x.isNew; }).map(function (x) { return { id: x.id, name: x.name, isNew: true }; });
+    }
+    whoPick = wirePicker($('[data-key=who]', box), S.me, null, typedNew);
+    relPick = wirePicker($('[data-key=rel]', box), null, null, typedNew);
+    $('#cancel').onclick = closeModal;
+    $('#ok').onclick = function () {
+      var me = whoPick.get(); if (!me) return toast('Pick who you are first');
+      var o = relPick.get(); if (!o) return toast(role === 'senior' ? 'Type the senior\'s name' : 'Type the fresher\'s name');
+      if (o.id === p.id) return toast('Someone cannot be their own ' + role);
+      if (sl && sl.seniorId === o.id) return toast(Core.nameOf(d, o.id) + ' is already their senior');
+      if (role === 'fresher' && Core.fresherLinks(d, p.id).some(function (l) { return l.fresherId === o.id; })) return toast('Already one of their freshers');
+      var subs = [], byId = resolveMe(me, subs);
+      if (o.isNew && o.id !== me.id) subs.push({ type: 'person', by: me.name, byId: byId, data: newPersonData(o) });
+      var yr = $('#rel-year').value.trim();
+      subs.push({ type: 'link', by: me.name, byId: byId, data: role === 'senior'
+        ? { seniorId: o.id, fresherId: p.id, year: yr, note: '' } : { seniorId: p.id, fresherId: o.id, year: yr, note: '' } });
+      $('#ok').disabled = true;
+      sendSubs(subs, function () { render(); });
       closeModal();
     };
   }
