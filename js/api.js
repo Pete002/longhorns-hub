@@ -224,7 +224,12 @@ var Api = (function () {
         try { var sr = await call({ action: 'submit', pin: pin, subs: [batch.sub] }); } catch (e) { break; }
         if (sr.ok) { r.sent += batch.items.length; r.data = sr.data || r.data; } else refused = sr.error;
       }
-      if (refused) r.errors.push(refused); // a real refusal: drop it so it does not block the rest
+      if (refused) {
+        r.errors.push(refused);
+        // Server busy, or a PIN is needed first: keep the photos on the phone and try again later.
+        // A real refusal: drop it so it does not block the rest.
+        if (refused === 'pin' || /personal PIN|lock timeout|timed out|too many times|service (error|invoked|unavailable)|server error|try again|exception:/i.test(refused)) continue;
+      }
       await store('readwrite', function (s) { return s.delete(batch.batch); });
     }
     await countPhotos();

@@ -81,7 +81,8 @@
   }
 
   /* ---------- talking to the server ---------- */
-  async function refresh(quiet) {
+  // background = the app is updating itself (coming back to it, signal returning), so leave half-filled forms alone
+  async function refresh(quiet, background) {
     try {
       var res = await Api.call({ action: 'data', pin: S.pin });
       if (!res.ok) { if (res.error === 'pin') return lockOut(); if (!quiet) toast(res.error); return; }
@@ -89,6 +90,7 @@
       // Committee phone: the approvals list may have changed elsewhere (e.g. approved or rejected from the email),
       // so load it again rather than showing the old one
       if (S.adminPin && route().page !== 'admin') S.admin = null;
+      if (S.picking || (background && /^(upload|add|join)$/.test(route().page))) { updateChip(); return; }
       render();
     } catch (e) { if (!quiet) toast('No signal - showing the last copy saved on this device'); }
   }
@@ -699,7 +701,8 @@
     try {
       return await new Promise(function (res, rej) {
         var img = new Image(), url = URL.createObjectURL(blob);
-        img.onload = function () { res(img); }; img.onerror = rej; img.src = url;
+        img.onload = function () { res(img); setTimeout(function () { URL.revokeObjectURL(url); }, 30000); };
+        img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('Could not read it')); }; img.src = url;
       });
     } catch (e) { return await createImageBitmap(blob, { imageOrientation: 'from-image' }); }
   }
@@ -1612,13 +1615,16 @@
 
   /* Upload: up to 20 photos / PDFs / video links in one go. Photos are shrunk on the phone first;
      with no signal they wait on the phone and send themselves later. */
-  async function shrinkTo(file, size, maxLen) {
-    var img = await loadImage(file), q = 0.82;
+  function shrinkTo(img, size, maxLen) { // img: a loaded picture, or a canvas
+    var q = 0.82;
     for (var i = 0; i < 14; i++) {
       var w = img.naturalWidth || img.width, h = img.naturalHeight || img.height, s = Math.min(1, size / Math.max(w, h));
       var c = document.createElement('canvas'); c.width = Math.round(w * s); c.height = Math.round(h * s);
       c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
       var url = c.toDataURL('image/jpeg', q);
+      // A phone that runs short of memory hands back an empty picture instead of an error
+      if (url.indexOf('data:image/jpeg') !== 0 || url.length < 400) throw new Error('The phone ran short of memory');
+      c.width = c.height = 0; // iPhones hold on to canvas memory unless it is emptied
       if (url.length <= maxLen) return url;
       if (q > 0.6) q -= 0.07; else size = Math.round(size * 0.85);
     }
@@ -1682,23 +1688,39 @@
       });
       $$('[data-del]', box).forEach(function (b) { b.onclick = function () { upItems.splice(+b.dataset.del, 1); drawItems(); }; });
     }
+    /* iPhones drop the picked files as soon as the picker is cleared, so read every one first and clear it last.
+       One bad file is skipped and named; it never stops the rest. */
     $('#ufiles').onchange = async function () {
-      var list = Array.prototype.slice.call(this.files || []); this.value = '';
-      if (upItems.length + list.length > 20) { toast('Up to 20 at a time. Send these, then do the next lot.', 5000); list = list.slice(0, 20 - upItems.length); }
-      toast('Getting them ready…', 60000);
-      for (var i = 0; i < list.length; i++) {
-        var f = list[i], copy = new File([await f.arrayBuffer()], f.name || 'file', { type: f.type });
-        try {
-          if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
-            if (f.size > 10 * 1024 * 1024) { toast(f.name + ' is over 10 MB. Email it to the committee instead.', 6000); continue; }
-            upItems.push({ kind: 'pdf', name: f.name.replace(/\.pdf$/i, ''), full: await readAsDataUrl(new File([copy], f.name, { type: 'application/pdf' })) });
-          } else {
-            upItems.push({ kind: 'photo', full: await shrinkTo(copy, 2000, 560000), thumb: await shrinkTo(copy, 360, 40000) });
-          }
-        } catch (e) { toast('Could not read ' + (f.name || 'one of those') + '. Skipped it.', 5000); }
+      var input = this, list = Array.prototype.slice.call(input.files || []), bad = 0, big = 0, added = 0, over = false;
+      if (!list.length || S.picking) return;
+      if (upItems.length + list.length > 20) { over = true; list = list.slice(0, 20 - upItems.length); }
+      S.picking = true;
+      try {
+        for (var i = 0; i < list.length; i++) {
+          var f = list[i], label = 'Getting ' + (i + 1) + ' of ' + list.length + ' ready…';
+          toast(label + ' Keep the app open.', 120000);
+          if ($('#usend')) { $('#usend').disabled = true; $('#usend').textContent = label; }
+          await new Promise(function (r) { setTimeout(r, 30); }); // let the screen show it
+          try {
+            if (/pdf$/i.test(f.type) || /\.pdf$/i.test(f.name)) {
+              if (f.size > 10 * 1024 * 1024) { big++; continue; }
+              upItems.push({ kind: 'pdf', name: f.name.replace(/\.pdf$/i, ''), full: await readAsDataUrl(new File([await f.arrayBuffer()], f.name, { type: 'application/pdf' })) });
+            } else {
+              var img = await loadImage(f), full = shrinkTo(img, 2000, 560000);
+              upItems.push({ kind: 'photo', full: full, thumb: shrinkTo(img, 360, 40000) });
+              if (img.close) img.close(); else img.src = '';
+            }
+            added++;
+          } catch (e) { bad++; }
+        }
+      } finally {
+        S.picking = false; input.value = '';
+        if ($('#usend')) { $('#usend').disabled = false; $('#usend').textContent = 'Send to the committee'; }
+        if ($('#uitems')) drawItems();
       }
-      toast('Ready. Add captions and tag who\'s in them.', 3000);
-      drawItems();
+      var msg = added + ' ready.' + (bad ? ' ' + bad + ' could not be read: open ' + (bad > 1 ? 'them' : 'it') + ' in Photos first so the phone downloads the full picture, then pick again.' : '') +
+        (big ? ' ' + big + ' PDF over 10 MB: email it to the committee instead.' : '') + (over ? ' Up to 20 at a time: send these, then do the next lot.' : '');
+      toast(msg + (bad || big || over ? '' : ' Now fill in when, then tap Send at the bottom.'), bad || big || over ? 12000 : 5000);
     };
     $('#uvidadd').onclick = function () {
       var u = $('#uvid').value.trim(); if (!u) return;
@@ -1718,6 +1740,7 @@
       });
     };
     $('#usend').onclick = async function () {
+      if (S.picking) return toast('Still getting your photos ready. Give it a moment.');
       if (!upItems.length) return toast('Pick some photos first');
       var year = getYear(); if (!year) return toast('Pick the decade (and the year if you know it)');
       if (!$('#ujun').checked) return toast('Tick the box to say there are no recognisable current juniors in these', 5000);
@@ -1772,7 +1795,7 @@
 
   /* ---------- start ---------- */
   window.addEventListener('hashchange', render);
-  window.addEventListener('online', function () { updateChip(); flush(); refresh(true); });
+  window.addEventListener('online', function () { updateChip(); flush(); refresh(true, true); });
   window.addEventListener('offline', updateChip);
   document.addEventListener('keydown', function (e) {
     if (!/^#\/photo\//.test(location.hash) || !S.photoKeys || !$('#modal').hidden || /INPUT|TEXTAREA|SELECT/.test((e.target || {}).tagName)) return;
@@ -1784,7 +1807,7 @@
   var lastBack = 0;
   document.addEventListener('visibilitychange', function () {
     if (document.hidden || !S.pin || !navigator.onLine || Date.now() - lastBack < 30000) return;
-    lastBack = Date.now(); flush().then(function () { refresh(true); updateChip(); });
+    lastBack = Date.now(); flush().then(function () { refresh(true, true); updateChip(); });
   });
   /* Updates: every time the app opens with signal it checks for a new version. If one arrives while the app is
      still opening (nobody has typed anything yet) it switches over by itself. Later on, a bar says
