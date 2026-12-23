@@ -6,7 +6,7 @@
      link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
      sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
 var Core = (function () {
-  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move'];
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move', 'delphoto'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
   var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
@@ -39,6 +39,8 @@ var Core = (function () {
   function sub(st, id) { for (var i = 0; i < st.subs.length; i++) if (st.subs[i].id === id) return st.subs[i]; return null; }
   /* ---------- private albums and personal PINs ----------
      share (a private album): { id: a_..., name, ownerId, members: [personId], createdAt }
+     inbox: true = photos the committee sent back to the person who shared them. Only they (and the committee) see it, until
+     they share it with others, which makes it an ordinary private album.
      A photo with shareId is seen only by the album's owner and members (and the committee).
      "who" is the person whose personal PIN this phone has entered (checked by the server); '' if none. */
   function share(st, id) { var l = st.shares || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
@@ -164,6 +166,9 @@ var Core = (function () {
         break;
       case 'move': // a photo between public and a private album
         c.photoId = cleanId(d.photoId, 'g'); c.shareId = d.shareId ? cleanId(d.shareId, 'a') : ''; break;
+      case 'delphoto': // the person who shared them deletes their own private photos
+        if (!Array.isArray(d.ids) || !d.ids.length || d.ids.length > 100) throw new Error('Pick up to 100 photos to delete');
+        c.ids = d.ids.map(function (x) { return cleanId(x, 'g'); }); break;
     }
     if (TYPES.indexOf(raw.type) >= 7 && !raw.byId) throw new Error('Pick who you are first');
     return { type: raw.type, by: str(raw.by, 80) || 'Someone', byId: raw.byId ? cleanId(raw.byId, 'p') : '', data: c };
@@ -288,6 +293,13 @@ var Core = (function () {
         if (!s.verified) throw new Error(NEED_PIN);
         var sh = share(st, d.id);
         if (sh && sh.ownerId !== s.byId) throw new Error('Only the person who made the album can change it');
+      }
+      if (s.type === 'delphoto') {
+        if (!s.verified) throw new Error(NEED_PIN);
+        d.ids.forEach(function (id) {
+          var dg = photo(st, id);
+          if (!dg || dg.byId !== who || !dg.shareId) throw new Error('You can only delete private photos you shared yourself');
+        });
       }
       if (s.type === 'move') {
         if (!s.verified) throw new Error(NEED_PIN);
@@ -495,13 +507,16 @@ var Core = (function () {
         st.shares = st.shares || [];
         var sh = share(st, d.id);
         var mem = d.members.filter(function (x) { return !!person(st, x) && x !== (sh ? sh.ownerId : s.byId); });
-        if (sh) { sh.name = d.name; sh.members = mem; sh.changedAt = now; }
+        if (sh) { sh.name = d.name; sh.members = mem; sh.changedAt = now; delete sh.inbox; }
         else st.shares.push({ id: d.id, name: d.name, ownerId: s.byId, members: mem, createdAt: now });
         break;
       case 'move':
         ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
         if (d.shareId && !share(st, d.shareId)) throw new Error('That private album is no longer there');
         if (d.shareId) ph.shareId = d.shareId; else delete ph.shareId;
+        break;
+      case 'delphoto':
+        d.ids.forEach(function (id) { var x = photo(st, id); if (x && x.byId === s.byId && x.shareId) { x.status = 'removed'; x.reviewedAt = now; } });
         break;
     }
     s.status = 'approved'; s.reviewedAt = now;
@@ -547,6 +562,7 @@ var Core = (function () {
       else if (s.type === 'profile') safe = d.personId === s.byId && !!s.verified && !d.photo && !!person(st, d.personId);
       else if (s.type === 'share') safe = !!s.verified; // checked in addSubs: a new album, or the owner changing theirs
       else if (s.type === 'move') safe = !!s.verified && !!d.shareId; // into a private album; making one public waits for the committee
+      else if (s.type === 'delphoto') safe = !!s.verified; // checked in addSubs: their own private photos only
       else if (s.type === 'link') safe = inTree && !hasLevel(st, s, 'red') && !hasLevel(st, s, 'amber') && personOk(st, d.seniorId) && personOk(st, d.fresherId);
       else if (s.type === 'confirm') safe = inTree && !!link(st, d.linkId);
       else if (s.type === 'dispute') { l = link(st, d.linkId); safe = !!l && (s.byId === l.seniorId || s.byId === l.fresherId); }
@@ -571,6 +587,25 @@ var Core = (function () {
     });
     return n;
   }
+  // Not for the public archive, but fine to keep: goes to a private folder only the person who shared it (and the committee) sees
+  function sendBack(st, ids, now) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > 40) throw new Error('Pick the photos to send back');
+    var list = ids.map(function (id) {
+      var g = photo(st, id);
+      if (!g || (g.status !== 'pending' && g.status !== 'approved')) throw new Error('Photo not found');
+      if (g.shareId) throw new Error('That photo is already private');
+      if (!person(st, g.byId)) throw new Error('The person who shared it is no longer in the tree');
+      return g;
+    });
+    st.shares = st.shares || [];
+    list.forEach(function (g) {
+      var box = st.shares.filter(function (x) { return x.inbox && x.ownerId === g.byId; })[0];
+      if (!box) { box = { id: uid('a'), name: 'Sent back photos', ownerId: g.byId, members: [], inbox: true, createdAt: now }; st.shares.push(box); }
+      g.shareId = box.id; g.status = 'approved'; g.reviewedAt = now;
+      g.tags = (g.tags || []).filter(function (id) { return !!person(st, id); });
+    });
+    return list.length;
+  }
   function adminAction(st, req, now) {
     var p;
     switch (req.action) {
@@ -582,6 +617,7 @@ var Core = (function () {
       case 'removePhoto':
         g = photo(st, req.id); if (!g) throw new Error('Photo not found');
         g.status = 'removed'; g.reviewedAt = now; break;
+      case 'sendBack': return sendBack(st, req.ids, now);
       case 'approveAll': return approveAll(st, now);
       case 'editPerson':
         p = person(st, req.id); if (!p) throw new Error('Person not found');
@@ -619,6 +655,8 @@ var Core = (function () {
       delete p.joinedAt;
     });
     delete copy.pinInfo; // when, and from which phone, PINs were set: committee only
+    // Who has photos sent back to them (just who, nothing about the photos), so their own phone can tell them to look
+    copy.sentBackFor = copy.shares.filter(function (sh) { return sh.inbox && copy.photos.some(function (g) { return g.shareId === sh.id && g.status === 'approved'; }); }).map(function (sh) { return sh.ownerId; });
     // Private albums: only the people in them see them, or their photos (the committee sees everything)
     copy.photos = copy.photos.filter(function (g) { return canSee(st, g, who); });
     copy.shares = copy.shares.filter(function (sh) { return inShare(sh, who); });

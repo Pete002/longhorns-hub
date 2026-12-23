@@ -177,7 +177,7 @@
   /* ---------- Home ---------- */
   function homePage(v) {
     var d = st(), roots = d.people.filter(function (p) { return !Core.seniorLink(d, p.id); });
-    v.innerHTML = '<div id="cbanner"></div>' +
+    v.innerHTML = '<div id="cbanner"></div>' + (S.me ? sentBackCard(S.me.id) : '') +
       '<div class="card hero"><div class="big70">70 years</div><h1>of Vikings rugby</h1>' +
       '<p>Find yourself in the <b>Fresher Tree</b>: who your senior was, who your freshers are, and how far back your line goes.</p>' +
       '<input id="q" type="search" placeholder="Search a name or nickname"></div>' +
@@ -201,6 +201,7 @@
     void roots;
     wireSoon(v);
     committeeBanner($('#cbanner'));
+    wireSentBack(v); loadFiles(v);
   }
   /* On a committee phone (admin PIN saved on this device), the home screen shows what is waiting,
      with Approve / Reject buttons right there. */
@@ -377,7 +378,7 @@
       (p.nickname ? '<div class="muted">' + nickList(p) + '</div>' : '') + memBadge(p) +
       '<div class="small muted" style="margin-top:4px">' + (sl ? '1 senior' : 'Senior not known yet') + ' · ' + fl.length + ' fresher' + (fl.length === 1 ? '' : 's') +
       ' · ' + Core.countBelow(d, p.id) + ' in their line</div></div></div>' +
-      (p.blurb ? '<p style="margin-top:12px">' + esc(p.blurb) + '</p>' : '') + contact + '</div>' + photoStrip(p) +
+      (p.blurb ? '<p style="margin-top:12px">' + esc(p.blurb) + '</p>' : '') + contact + '</div>' + sentBackCard(p.id) + photoStrip(p) +
       '<div class="card"><h2 style="margin-top:0">Senior</h2>' + (sl ? relRow(sl, sl.seniorId, 'Senior') : '<p>' + seniorStateText(p) + '</p>') +
       '<button class="btn sm ghost" data-rel="senior">' + (sl ? 'Change their senior' : 'Add their senior') + '</button></div>' +
       '<div class="card"><h2 style="margin-top:0">Freshers</h2>' + (fl.length ? fl.map(function (l) { return relRow(l, l.fresherId, 'Fresher'); }).join('') : '<p>' + freshersStateText(p) + '</p>') +
@@ -388,7 +389,7 @@
       '<div class="row"><a class="btn ghost" href="#/add?about=' + p.id + '">Add or fix details</a>' +
       '<button class="btn danger" id="remove">Remove my details</button></div>' +
       (S.adminPin ? '<p><button class="btn sm ghost" id="admin-edit">Admin: edit this person</button></p>' : '');
-    wireToggles(v); loadFiles(v);
+    wireToggles(v); wireSentBack(v); loadFiles(v);
     $$('[data-confirm]', v).forEach(function (b) { b.onclick = function () { confirmLink(b.dataset.confirm); }; });
     $$('[data-dispute]', v).forEach(function (b) { b.onclick = function () { disputeLink(b.dataset.dispute); }; });
     $$('[data-rel]', v).forEach(function (b) { b.onclick = function () { relEdit(p, b.dataset.rel); }; });
@@ -1050,8 +1051,8 @@
           '<div class="ggrid">' + gs.map(function (g) {
             return '<div class="gpick' + (leaveOut[g.id] ? ' out' : '') + '">' + thumbBox(g, true) + '<div class="small">' + esc(g.caption || g.name || '') + (g.tags && g.tags.length ? ' · ' + g.tags.map(function (id) { return esc(shortName(Core.person(d, id) || (Core.pendingPerson(d, id) || {}).data)); }).join(', ') : '') +
               '</div><button type="button" class="btn sm ghost" data-fixphoto="' + g.id + '">Edit details</button>' +
-              '<button type="button" class="btn sm ' + (leaveOut[g.id] ? 'ghost' : 'danger') + '" data-leave="' + g.id + '">' + (leaveOut[g.id] ? '↩ Put back' : '✕ Leave out') + '</button></div>';
-          }).join('') + '</div>' + (gs.length > 1 ? '<p class="small muted">One not right? Tap "Leave out" under it, then approve the rest.</p>' : '');
+              '<div class="pbtns" data-pick="' + g.id + '">' + pickBtns(g) + '</div></div>';
+          }).join('') + '</div>' + (gs.length && !gs[0].shareId ? '<p class="small muted"><b>Send back:</b> fine to keep, but not for everyone. It goes to a private folder only they (and the committee) can see. <b>Leave out:</b> should not be kept, e.g. recognisable juniors. Then approve the rest.</p>' : '');
       case 'untag': return 'Took their tag off a photo';
       case 'photoinfo':
         var gq = Core.photo(d, x.photoId) || {};
@@ -1068,6 +1069,7 @@
           '<div class="ggrid"><div>' + thumbBox(gp, true) + '</div></div>' + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
       case 'share':
         return '🔒 Private album <b>' + esc(x.name) + '</b><div class="small">Who can see it: ' + (x.members || []).map(function (id) { return esc(Core.nameOf(d, id)); }).join(', ') + '</div>';
+      case 'delphoto': return 'Deleted ' + x.ids.length + ' of their own private photo' + (x.ids.length === 1 ? '' : 's');
       case 'move':
         var gm = Core.photo(d, x.photoId) || {}, am = Core.share(d, x.shareId || gm.shareId) || {};
         return (x.shareId ? 'Moved a photo into the private album <b>' + esc(am.name || '?') + '</b>' : 'Asks to make a photo from the private album <b>' + esc(am.name || '?') + '</b> <b>public</b>') +
@@ -1075,50 +1077,86 @@
     }
     return esc(s.type);
   }
-  /* Committee: leave some photos out of a batch and approve the rest. It is only a mark on this phone (tap again to put
-     one back) until Approve is tapped; then the left-out ones are taken off first, so they are never shown. */
+  /* Committee: for each photo in a waiting batch, leave it out ('out') or send it back to the person as private ('back').
+     It is only a mark on this phone (tap "Undo" to change your mind) until Approve is tapped; the marked ones are then dealt with
+     first, so they are never shown. */
   var leaveOut = {};
   function pendingIn(s) { return s && s.type === 'photos' ? (S.admin.photos || []).filter(function (g) { return s.data.ids.indexOf(g.id) >= 0 && g.status === 'pending'; }) : []; }
+  function pickBtns(g) {
+    var m = leaveOut[g.id];
+    if (m) return '<b class="small">' + (m === 'back' ? '🔒 Going back' : '✕ Left out') + '</b><button type="button" class="btn sm ghost" data-mark="">↩ Undo</button>';
+    return (g.shareId ? '' : '<button type="button" class="btn sm ghost" data-mark="back">🔒 Send back</button>') +
+      '<button type="button" class="btn sm danger" data-mark="out">✕ Leave out</button>';
+  }
   function wireLeaveOut(el) {
-    function label(id) {
-      var b = $('[data-approve="' + id + '"],[data-capprove="' + id + '"]', el), s = S.admin.subs.filter(function (x) { return x.id === id; })[0];
-      if (!b || !s || s.type !== 'photos') return;
-      var all = pendingIn(s), n = all.filter(function (g) { return !leaveOut[g.id]; }).length;
-      b.textContent = n < all.length ? '✔ Approve ' + n + ' of ' + all.length : '✔ Approve all';
+    function label(s) {
+      var b = $('[data-approve="' + s.id + '"],[data-capprove="' + s.id + '"]', el); if (!b) return;
+      var all = pendingIn(s), back = all.filter(function (g) { return leaveOut[g.id] === 'back'; }).length;
+      var n = all.filter(function (g) { return !leaveOut[g.id]; }).length;
+      b.textContent = n === all.length ? '✔ Approve all' : [n ? '✔ Approve ' + n + ' of ' + all.length : '', back ? (n ? 'send back ' : '🔒 Send back ') + back : ''].filter(Boolean).join(', ') || '✔ Approve 0 of ' + all.length;
     }
-    S.admin.subs.forEach(function (s) { if (s.status === 'pending' && s.type === 'photos') label(s.id); });
-    $$('[data-leave]', el).forEach(function (b) {
-      b.onclick = function () {
-        var id = b.dataset.leave, out = !leaveOut[id];
-        if (out) leaveOut[id] = true; else delete leaveOut[id];
-        b.closest('.gpick').classList.toggle('out', out);
-        b.textContent = out ? '↩ Put back' : '✕ Leave out';
-        b.classList.toggle('danger', !out); b.classList.toggle('ghost', out);
-        S.admin.subs.forEach(function (s) { if (s.type === 'photos' && s.data.ids.indexOf(id) >= 0) label(s.id); });
+    var batches = S.admin.subs.filter(function (s) { return s.status === 'pending' && s.type === 'photos'; });
+    batches.forEach(label);
+    $$('[data-pick]', el).forEach(function (box) {
+      box.onclick = function (e) {
+        var b = e.target.closest('[data-mark]'), id = box.dataset.pick; if (!b) return;
+        if (b.dataset.mark) leaveOut[id] = b.dataset.mark; else delete leaveOut[id];
+        box.innerHTML = pickBtns(Core.photo(S.admin, id) || { id: id });
+        box.closest('.gpick').classList.toggle('out', !!leaveOut[id]);
+        batches.forEach(function (s) { if (s.data.ids.indexOf(id) >= 0) label(s); });
       };
     });
   }
-  // Takes the left-out photos off these items. Returns how many, or -1 if it had to stop (then nothing should be approved).
+  // Deals with the marked photos on these items. Returns what it did, or null if it had to stop (then nothing should be approved).
   async function dropLeftOut(subs) {
-    var ids = [], none = false;
+    var out = [], back = [], none = false, id = function (g) { return g.id; };
     subs.forEach(function (s) {
-      var all = pendingIn(s), out = all.filter(function (g) { return leaveOut[g.id]; });
-      if (all.length && out.length === all.length) none = true;
-      ids = ids.concat(out.map(function (g) { return g.id; }));
+      var all = pendingIn(s), o = all.filter(function (g) { return leaveOut[g.id] === 'out'; });
+      if (all.length && o.length === all.length) none = true;
+      out = out.concat(o.map(id)); back = back.concat(all.filter(function (g) { return leaveOut[g.id] === 'back'; }).map(id));
     });
-    if (none) { toast('That leaves no photos in the batch. Tap Reject instead.', 5000); return -1; }
-    for (var i = 0; i < ids.length; i++) {
-      toast('Leaving out ' + (i + 1) + ' of ' + ids.length + '…', 60000);
-      if (!await adminCall({ action: 'removePhoto', id: ids[i] })) return -1;
-      delete leaveOut[ids[i]];
+    if (none) { toast('That leaves no photos in the batch. Tap Reject instead.', 5000); return null; }
+    for (var k = 0; k < back.length; k += 20) {
+      var part = back.slice(k, k + 20);
+      toast('Sending back ' + back.length + '…', 60000);
+      if (!await adminCall({ action: 'sendBack', ids: part })) return null;
+      part.forEach(function (x) { delete leaveOut[x]; });
     }
-    return ids.length;
+    for (var i = 0; i < out.length; i++) {
+      toast('Leaving out ' + (i + 1) + ' of ' + out.length + '…', 60000);
+      if (!await adminCall({ action: 'removePhoto', id: out[i] })) return null;
+      delete leaveOut[out[i]];
+    }
+    return { out: out.length, back: back.length };
   }
   async function approveSub(id) {
-    var s = S.admin.subs.filter(function (x) { return x.id === id; })[0], out = s ? await dropLeftOut([s]) : 0;
-    if (out < 0) return false;
+    var s = S.admin.subs.filter(function (x) { return x.id === id; })[0], n = pendingIn(s).length, did = s ? await dropLeftOut([s]) : { out: 0, back: 0 };
+    if (!did) return false;
     if (!await adminCall({ action: 'approve', id: id })) return false;
-    toast(out ? 'Approved. ' + out + ' left out.' : 'Approved'); return true;
+    var bits = [did.back ? did.back + ' sent back as private' : '', did.out ? did.out + ' left out' : ''].filter(Boolean).join(', ');
+    toast((n && did.back + did.out === n ? 'Done' : 'Approved') + (bits ? '. ' + bits + '.' : ''), bits ? 5000 : 3500); return true;
+  }
+
+  /* Photos the committee sent back: only the person who shared them (and the committee) can see them. They delete them, or share
+     them with people they pick, which turns the folder into an ordinary private album. */
+  function sentBackCard(pid) {
+    if (!S.me || S.me.id !== pid || (st().sentBackFor || []).indexOf(pid) < 0) return '';
+    var sh = isVerified(pid) && inboxOf(pid), n = sh ? photos().filter(function (g) { return g.shareId === sh.id; }) : [];
+    return '<div class="card cbanner"><h2 style="margin:0 0 6px">🔒 ' + (n.length ? n.length + ' photo' + (n.length > 1 ? 's' : '') : 'Photos') + ' sent back to you</h2>' +
+      '<p class="small">Better suited to a private album than the public archive. Only you and the committee can see ' + (n.length === 1 ? 'it' : 'them') + '. Share with people you pick, or delete.</p>' +
+      (n.length ? '<div class="ggrid">' + n.slice(0, 6).map(function (g) { return thumbBox(g); }).join('') + '</div>' : '') +
+      '<button class="btn sm" data-sentback="' + pid + '">' + (sh ? 'Open them' : 'Enter my PIN to see them') + '</button></div>';
+  }
+  function inboxOf(pid) { return (st().shares || []).filter(function (s) { return s.inbox && s.ownerId === pid; })[0]; }
+  function wireSentBack(v) {
+    $$('[data-sentback]', v).forEach(function (b) { b.onclick = function () {
+      requirePin('', function () { var sh = inboxOf(verifiedId()); if (sh) location.hash = '#/gallery?share=' + sh.id; else render(); });
+    }; });
+  }
+  function deletePhotos(ids, then) {
+    var me = P(verifiedId()); if (!me || !ids.length) return;
+    if (!confirm(ids.length > 1 ? 'Delete these ' + ids.length + ' photos from the app?' : 'Delete this photo from the app?')) return;
+    sendSubs([{ type: 'delphoto', by: me.name, byId: me.id, data: { ids: ids } }], function () { toast(navigator.onLine ? 'Deleted' : 'They go once you have signal'); then(); });
   }
   function adminPage(v) {
     if (!S.adminPin) {
@@ -1167,7 +1205,7 @@
     if ($('#approveall')) $('#approveall').onclick = async function () {
       if (!confirm('Approve all ' + easy + '? Anything with a red warning stays for you to check.')) return;
       this.disabled = true;
-      if (await dropLeftOut(pending) < 0) { this.disabled = false; return; }
+      if (!await dropLeftOut(pending)) { this.disabled = false; return; }
       var r = await adminCall({ action: 'approveAll' });
       if (r) { toast('Approved ' + (r.result || 0)); render(); } else this.disabled = false;
     };
@@ -1296,20 +1334,21 @@
 
   /* Gallery: newest first, filter by decade and album, search by name or nickname */
   /* Private albums: a box at the top of the archive, and a page for each one */
-  function myShares() { return (st().shares || []).slice().sort(byName); }
+  function myShares() { return (st().shares || []).filter(function (s) { return !s.inbox; }).sort(byName); }
   function shareBadge(g) {
     var sh = g.shareId && Core.share(st(), g.shareId);
     return sh ? '<a class="badge priv" href="#/gallery?share=' + esc(sh.id) + '">🔒 ' + esc(sh.name) + '</a>' : '';
   }
   function sharesBox() {
-    var list = myShares(), meId = verifiedId();
+    var meId = verifiedId(), box = meId && inboxOf(meId), list = myShares();
+    if (box && photos().some(function (g) { return g.shareId === box.id; })) list.unshift(box);
     var html = '<div class="card"><h2 style="margin-top:0">🔒 Private albums</h2>';
     if (!meId) return html + '<p class="small">Albums shared with just the people you pick. Enter your personal PIN to see yours or make one.</p>' +
       '<button class="btn sm" id="shpin">Enter my PIN</button></div>';
     html += list.length ? '<ul class="plist">' + list.map(function (sh) {
       var n = photos().filter(function (g) { return g.shareId === sh.id; }).length;
       return '<li><a href="#/gallery?share=' + esc(sh.id) + '"><span class="avatar">🔒</span><span><b>' + esc(sh.name) + '</b><br><span class="small muted">' + n + ' photo' + (n === 1 ? '' : 's') +
-        ' · ' + (1 + (sh.members || []).length) + ' people' + (sh.ownerId === meId ? ' · yours' : ' · made by ' + esc(Core.nameOf(st(), sh.ownerId))) + '</span></span></a></li>';
+        ' · ' + (sh.inbox ? 'only you' : (1 + (sh.members || []).length) + ((sh.members || []).length ? ' people' : ' person')) + (sh.ownerId === meId ? ' · yours' : ' · made by ' + esc(Core.nameOf(st(), sh.ownerId))) + '</span></span></a></li>';
     }).join('') + '</ul>' : '<p class="small muted">None yet. Make one and pick who can see it.</p>';
     return html + '<button class="btn sm ghost" id="shnew">+ New private album</button></div>';
   }
@@ -1321,8 +1360,8 @@
   function shareEdit(sh) {
     var meId = verifiedId(), picked = sh ? (sh.members || []).slice() : [];
     var people = st().people.filter(function (p) { return p.id !== meId && !p.deceased; }).sort(byName);
-    var box = modal('<h2>' + (sh ? 'Change the album' : 'New private album') + '</h2>' +
-      '<label for="shname">Album name</label><input id="shname" type="text" maxlength="60" placeholder="e.g. 1994 Tathra tour" value="' + esc(sh ? sh.name : '') + '">' +
+    var box = modal('<h2>' + (sh && sh.inbox ? 'Share these with others' : sh ? 'Change the album' : 'New private album') + '</h2>' +
+      '<label for="shname">Album name</label><input id="shname" type="text" maxlength="60" placeholder="e.g. 1994 Tathra tour" value="' + esc(sh && !sh.inbox ? sh.name : '') + '">' +
       '<label>Who can see it?</label><p class="small muted">Only these people (and the committee, who check every photo). You can change it later. Anyone with "no PIN yet" picks one the first time they open it.</p>' +
       '<input id="shq" type="search" placeholder="Search a name or nickname"><div id="shpicked" class="small" style="margin:6px 0"></div><div id="shlist" class="shlist"></div>' +
       '<div class="row" style="margin-top:12px"><button class="btn" id="shsave">Save</button><button class="btn ghost" id="cancel">Cancel</button></div>');
@@ -1361,10 +1400,12 @@
     var all = photos().filter(function (g) { return sh ? g.shareId === sh.id : (who || !g.shareId); });
     var nSec = all.filter(function (g) { return (g.suggestions || []).length; }).length;
     v.innerHTML = (sh
-      ? '<p><a href="#/gallery">← The archive</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">🔒 ' + esc(sh.name) + '</h1><a class="btn sm" href="#/upload?share=' + esc(sh.id) + '">📤 Add photos</a></div>' +
+      ? '<p><a href="#/gallery">← The archive</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">🔒 ' + esc(sh.name) + '</h1>' + (sh.inbox ? '' : '<a class="btn sm" href="#/upload?share=' + esc(sh.id) + '">📤 Add photos</a>') + '</div>' +
+        (sh.inbox ? '<p class="small">The committee sent these back: better suited to a private album than the public archive. Only <b>' + esc(shortName(P(sh.ownerId))) + '</b> and the committee can see them.</p>' +
+          (sh.ownerId === verifiedId() && all.length ? '<div class="row"><button class="btn sm" id="shedit">👥 Share with people I pick</button><button class="btn sm danger" id="shdel">Delete all ' + all.length + '</button></div><p class="small muted">Tap a photo to delete just that one, or move it to another album.</p>' : '') :
         '<p class="small">Private album made by <b>' + esc(Core.nameOf(st(), sh.ownerId)) + '</b>. Only these people can see it: ' +
         [sh.ownerId].concat(sh.members || []).map(function (id) { return esc(shortName(P(id))); }).join(', ') + ' (and the committee).</p>' +
-        (sh.ownerId === verifiedId() ? '<button class="btn sm ghost" id="shedit">Change name or who can see it</button>' : '')
+        (sh.ownerId === verifiedId() ? '<button class="btn sm ghost" id="shedit">Change name or who can see it</button>' : ''))
       : '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">📤 Share photos</a></div>' +
         '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' + sharesBox()) +
       '<input id="gq" type="search" placeholder="Search a name or nickname" value="' + esc(who ? shortName(who) : '') + '">' +
@@ -1387,12 +1428,13 @@
       $('#gcount').textContent = list.length + ' of ' + all.length;
       S.gOrder = list.map(function (g) { return g.id; }); // swiping on a photo follows what is shown here
       $('#ggrid').innerHTML = list.length ? list.slice(0, 120).map(function (g) { return thumbBox(g); }).join('') :
-        '<p class="empty">' + (all.length ? 'Nothing matches that.' : sh ? 'No photos in this album yet. <a href="#/upload?share=' + esc(sh.id) + '">Add some</a>.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
+        '<p class="empty">' + (all.length ? 'Nothing matches that.' : sh && sh.inbox ? 'Nothing here any more.' : sh ? 'No photos in this album yet. <a href="#/upload?share=' + esc(sh.id) + '">Add some</a>.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
       loadFiles($('#ggrid'));
     }
     $('#gq').oninput = draw; $('#gdec').onchange = draw; $('#galb').onchange = draw; if ($('#gsec')) $('#gsec').onchange = draw; draw();
     wireShares(v);
     if ($('#shedit')) $('#shedit').onclick = function () { shareEdit(sh); };
+    if ($('#shdel')) $('#shdel').onclick = function () { deletePhotos(all.map(function (g) { return g.id; }), function () { location.hash = '#/gallery'; render(); }); };
   }
 
   /* One photo, large, with who's in it and the buttons */
@@ -1438,11 +1480,16 @@
       (function () { // the person who shared it (or the album's owner) can move it between public and a private album
         var me = verifiedId(), sh = g.shareId && Core.share(st(), g.shareId);
         if (!me) return '';
-        if (sh && (g.byId === me || sh.ownerId === me)) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gpublic">Make it public</button> <span class="small muted">The committee checks first</span></p>';
+        var others = myShares().filter(function (s) { return s.id !== g.shareId; }).length;
+        if (sh && (g.byId === me || sh.ownerId === me)) return '<div class="row" style="margin-top:10px">' +
+          (others ? '<button class="btn sm ghost" id="gprivate">🔒 Move to another private album</button>' : '') +
+          (sh.inbox ? '' : '<button class="btn sm ghost" id="gpublic">Make it public</button>') +
+          (g.byId === me ? '<button class="btn sm danger" id="gdelete">Delete my photo</button>' : '') + '</div>' +
+          (sh.inbox ? '' : '<p class="small muted">Making it public: the committee checks first.</p>');
         if (!g.shareId && g.byId === me && myShares().length) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gprivate">🔒 Move to a private album</button></p>';
         return '';
       })() +
-      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: edit details</button><button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
+      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: edit details</button>' + (g.shareId ? '' : '<button class="btn sm ghost" id="gback">Admin: send back as private</button>') + '<button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
       '</div>';
     loadFiles(v).then(function () {
       var img = $('#gimg'); if (!img || !g.fileId) return;
@@ -1466,12 +1513,17 @@
     if ($('#gpublic')) $('#gpublic').onclick = function () {
       if (confirm('Make this photo public? Everyone with the club PIN will see it, once the committee has had a look.')) moveTo('');
     };
+    if ($('#gdelete')) $('#gdelete').onclick = function () { deletePhotos([g.id], function () { location.hash = '#/gallery?share=' + g.shareId; render(); }); };
     if ($('#gprivate')) $('#gprivate').onclick = function () {
       var box = modal('<h2>Move to a private album</h2><p class="small">Only the people in the album will see it.</p><select id="gmv">' +
-        myShares().map(function (s) { return '<option value="' + esc(s.id) + '">🔒 ' + esc(s.name) + '</option>'; }).join('') + '</select>' +
+        myShares().filter(function (s) { return s.id !== g.shareId; }).map(function (s) { return '<option value="' + esc(s.id) + '">🔒 ' + esc(s.name) + '</option>'; }).join('') + '</select>' +
         '<div class="row" style="margin-top:12px"><button class="btn" id="ok">Move it</button><button class="btn ghost" id="cancel">Cancel</button></div>');
       $('#cancel').onclick = closeModal;
       $('#ok').onclick = function () { var id = $('#gmv', box).value; closeModal(); moveTo(id); };
+    };
+    if ($('#gback')) $('#gback').onclick = async function () {
+      if (!confirm('Take this out of the public archive and send it back to ' + g.by + ' as private?')) return;
+      if (await adminCall({ action: 'sendBack', ids: [g.id] })) { toast('Sent back. Only ' + g.by + ' and the committee can see it now.', 5000); location.hash = '#/gallery'; }
     };
     $('#ginfo').onclick = function () { addInfo(g); };
     $$('[data-tagsug]', v).forEach(function (b) {
@@ -1703,7 +1755,7 @@
     }
     var mine = (st().photoStatus || []).filter(function (g) { return g.byId === me.id; });
     var mineOk = photos().filter(function (g) { return g.byId === me.id; });
-    v.innerHTML = '<h1>Share photos</h1><p class="muted">Old photos, clippings, team sheets, newsletters and stories for the 70th archive. The committee checks everything before it shows.</p>' +
+    v.innerHTML = '<h1>Share photos</h1>' + sentBackCard(me.id) + '<p class="muted">Old photos, clippings, team sheets, newsletters and stories for the 70th archive. The committee checks everything before it shows.</p>' +
       '<div class="card"><label for="ufiles" class="btn block">📷 Pick photos or PDFs (up to 20)</label><input id="ufiles" type="file" accept="image/*,application/pdf" multiple hidden>' +
       '<div class="row"><input id="uvid" type="url" placeholder="Or paste a video link (YouTube, Facebook…)" style="flex:1"><button class="btn sm ghost" id="uvidadd" type="button">Add</button></div>' +
       '<div id="uitems"></div></div>' +
@@ -1724,6 +1776,7 @@
           return '<div class="small" style="padding:4px 0">' + (g.status === 'pending' ? '⏳ Waiting for approval' : g.status === 'rejected' ? '✕ Not approved' + (g.reason ? ': ' + esc(g.reason) : '') : '✕ Removed') +
             ' · ' + esc(g.caption || ({ pdf: 'PDF', video: 'Video link' }[g.kind] || 'Photo')) + '</div>';
         }).join('') + '</div>' : '');
+    wireSentBack(v); loadFiles(v);
     var getYear = wireYear(v, '');
     function drawItems() {
       var box = $('#uitems');
