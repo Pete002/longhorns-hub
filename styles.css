@@ -276,3 +276,16 @@ fieldset.fs-subj legend { color: #1d5fa3; } fieldset.fs-sen legend { color: #1f7
 .mstat { border: 1px solid var(--sky-line); border-left: 6px solid var(--sky-line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
 .mstat p { margin: 6px 0; }
 .mstat.good { border-left-color: var(--green); } .mstat.bad { border-left-color: var(--red); }
+
+/* Documents */
+.nyear { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-top: 1px solid #EDF3F8; }
+.nyear > b { width: 44px; flex: none; }
+.nyear > span { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; flex: 1; max-width: 420px; }
+.nyear a { display: flex; align-items: center; justify-content: center; min-height: 42px; border-radius: 10px; background: var(--sky-soft); color: var(--navy); font-weight: 700; text-decoration: none; }
+.docnav { justify-content: space-between; margin: 10px 0; }
+.dpage { display: block; width: 100%; height: auto; margin: 0 0 12px; background: #fff; border-radius: 6px; box-shadow: 0 1px 4px rgba(11,43,76,.18); }
+
+/* The 70 years line under the name in the top bar */
+.brand span { line-height: 1.15; }
+.brand small { display: block; font-size: .72rem; font-weight: 600; white-space: nowrap; }
+.mail { overflow-wrap: anywhere; }

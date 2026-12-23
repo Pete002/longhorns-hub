@@ -1,6 +1,6 @@
 /* Offline support: keep a copy of the app on the device so it opens with no signal.
    Bump VERSION (and config.js version) whenever files change. List EVERY file the app needs in FILES. */
-const VERSION = 'longhorns-hub-0.9.0';
+const VERSION = 'longhorns-hub-0.10.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/config.js', 'js/core.js', 'js/api.js', 'js/app.js',
@@ -14,10 +14,11 @@ self.addEventListener('install', e => {
 
 self.addEventListener('activate', e => {
   e.waitUntil(caches.keys()
-    .then(keys => Promise.all(keys.filter(k => k !== VERSION).map(k => caches.delete(k))))
+    .then(keys => Promise.all(keys.filter(k => k.startsWith('longhorns-hub-') && k !== VERSION).map(k => caches.delete(k))))
     .then(() => self.clients.claim()));
 });
 
+// (Photos and documents already opened are kept in 'lh-photos', which stays through updates. The PDF viewer in vendor/ is kept the first time it is used.)
 // Cache first (works offline), refresh in the background when online. Data calls to Google are not cached here.
 self.addEventListener('fetch', e => {
   const req = e.request;
