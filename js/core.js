@@ -6,7 +6,7 @@
      link:   { id, seniorId, fresherId, year, note, addedBy, confirmed, createdAt }   (one senior per fresher)
      sub:    { id, type, by, byId, data, status: pending|approved|rejected, createdAt, reviewedAt } */
 var Core = (function () {
-  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move', 'delphoto'];
+  var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move', 'delphoto', 'paid'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
   var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
@@ -127,6 +127,10 @@ var Core = (function () {
       case 'confirm': c.linkId = cleanId(d.linkId, 'l'); break;
       case 'dispute': c.linkId = cleanId(d.linkId, 'l'); c.comment = str(d.comment, 300); break;
       case 'remove': c.personId = cleanId(d.personId, 'p'); c.comment = str(d.comment, 300); break;
+      case 'paid': // someone on the members list says they have paid: a note for the treasurer, it changes nothing by itself
+        c.name = str(d.name, 80); c.amount = str(d.amount, 20); c.comment = str(d.comment, 300);
+        if (!c.name) throw new Error('A name is needed');
+        break;
       case 'join':
         c.name = str(d.name, 80); c.email = str(d.email, 120); c.phone = str(d.phone, 40); c.comment = str(d.comment, 300);
         if (d.personId) c.personId = cleanId(d.personId, 'p');
@@ -382,6 +386,7 @@ var Core = (function () {
     if (s.type === 'profile' && d.photo) add('info', 'Includes a photo - check it before approving');
     if (s.type === 'remove') add('amber', 'Approving wipes their photo, blurb, nickname and contact details. Their name stays in the tree.');
     if (s.type === 'join') add('info', 'Membership: add to the register once their $30 (or $50) arrives');
+    if (s.type === 'paid') add('info', 'Check the bank. Their name turns black once the register and the Members tab are updated.');
     if (s.type === 'move') {
       var gm = photo(st, d.photoId), fm = gm && gm.shareId ? share(st, gm.shareId) : null;
       if (!gm) add('red', 'That photo is no longer there');
@@ -483,6 +488,7 @@ var Core = (function () {
       case 'untag':
         ph = photo(st, d.photoId); if (ph) ph.tags = (ph.tags || []).filter(function (x) { return x !== d.personId; });
         break;
+      case 'paid': break; // the name turns black when the register is updated from the bank
       case 'copyreq': break; // the committee asks the person who shared it
       case 'suggest':
         ph = photo(st, d.photoId); if (!ph) throw new Error('That photo is no longer there');
@@ -636,6 +642,32 @@ var Core = (function () {
     }
   }
 
+  /* ---------- the members list (from the membership register) ----------
+     rows: [member no., first name, surname, type, paid to, also known as]; cfg: { year, updated, goalYear, goal }
+     The app gets names, black or red, and the year only when paid ahead: never how far behind anyone is. */
+  function members(rows, cfg) {
+    var year = +cfg.year, goalYear = +cfg.goalYear || 0;
+    if (!year) return null;
+    var out = { year: year, updated: str(cfg.updated, 40), goalYear: goalYear, goal: +cfg.goal || 0, paid: 0, due: 0, lapsed: 0, goalPaid: 0, list: [] };
+    (rows || []).forEach(function (r) {
+      var first = str(r[1], 40), sur = str(r[2], 40), type = str(r[3], 20).toLowerCase(), to = +r[4] || 0;
+      if (!first && !sur) return;
+      // Counted the same way as the register and the treasurer's report: everyone paid for the year
+      if (to >= year) out.paid++;
+      if (goalYear && to >= goalYear) out.goalPaid++;
+      if (type === 'deceased' || type === 'resigned') return;
+      var m = { f: first, s: sur };
+      if (str(r[5], 60)) m.a = str(r[5], 60);
+      if (type === 'honorary') m.h = 1;
+      else if (to >= year) { m.ok = 1; if (to > year) m.to = to; }
+      else if (to === year - 1) out.due++;
+      else out.lapsed++;
+      out.list.push(m);
+    });
+    out.list.sort(function (a, b) { return (a.s + ' ' + a.f).localeCompare(b.s + ' ' + b.f); });
+    return out;
+  }
+
   /* ---------- what each kind of user gets to see ---------- */
   function view(st, admin, who) {
     var copy = JSON.parse(JSON.stringify(st));
@@ -674,7 +706,7 @@ var Core = (function () {
   return {
     uid: uid, empty: empty, norm: norm, similar: similar, nicks: nicks, person: person, link: link, seniorLink: seniorLink,
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, pendingPerson: pendingPerson, isBelow: isBelow, countBelow: countBelow,
-    clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view,
+    clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view, members: members,
     autoApprove: autoApprove, approveAll: approveAll,
     share: share, inShare: inShare, canSee: canSee, pinProblem: pinProblem,
     photo: photo, decadeOf: decadeOf, SUG_KINDS: SUG_KINDS, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,

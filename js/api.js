@@ -64,9 +64,16 @@ var Api = (function () {
     { name: 'Luke Harris', level: 'bronze', year: '2027' }, { name: 'Anonymous Longhorn', level: 'other', year: '2027', amount: 150 },
     { name: 'Tom Cole', level: 'bronze', year: 'Before 2026' }, { name: 'Dave Ryan', level: 'gold', year: 'Before 2026' }
   ];
+  // Made-up members list for demo mode (the real one comes from the "Members" tab)
+  var DEMO_MEMBERS = Core.members([
+    ['M001', 'Adam', 'COLE', 'Member', '-'], ['M002', 'Bill', 'HARPER', 'Honorary', '-'], ['M003', 'Brett', 'KOWALSKI', 'Member', '2025'],
+    ['M004', 'Craig', 'LAWSON', 'Member', '2021'], ['M005', 'Gary', 'THOMPSON', 'Member', '2026'], ['M006', 'Jason', 'PIKE', 'Member', '2028'],
+    ['M007', 'Mick', "O'BRIEN", 'Member', '2025'], ['M008', 'Richard', 'STONE', 'Member', '2027', 'Dick Stone'], ['M009', 'Old', 'TIMER', 'Deceased', '2026'],
+    ['M010', 'Steve', 'NGUYEN', 'Member', '2026'], ['M011', 'Tom', 'HADLEY', 'Member', '2019'], ['M012', 'Bartholomew', 'FEATHERSTONEHAUGH', 'Member', '2030']
+  ], { year: '2026', updated: '20 December 2026', goalYear: '2027', goal: '10' });
   var demoFiles = {};
   function demoThumbs() { try { return JSON.parse(localStorage.getItem('lh-demo-thumbs')) || {}; } catch (e) { return {}; } }
-  function viewOf(st, admin, who) { var v = Core.view(st, admin, who); v.donors = DEMO_DONORS; return v; }
+  function viewOf(st, admin, who) { var v = Core.view(st, admin, who); v.donors = DEMO_DONORS; v.members = DEMO_MEMBERS; return v; }
 
   /* Personal PINs in demo mode: kept in this browser (lightly scrambled, made-up data only).
      The real ones are kept scrambled by the server (backend/Code.gs). */

@@ -185,7 +185,7 @@
       '<div class="grid2">' +
       tile('#/tree', '🌳', 'The Fresher Tree', d.people.length + ' people, ' + d.links.length + ' links') +
       tile('#/add', '➕', 'Add to the tree', 'You, your senior, your freshers') +
-      tile('#/join', '🤘', 'Join the Longhorns', '$30 for the year') +
+      tile('#/join', '🤘', 'Members and joining', d.members ? d.members.paid + ' paid up for ' + d.members.year + '. Are you?' : '$30 for the year') +
       tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
       tile('#/gallery', '📸', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
       tile('', '🏛️', 'Valhalla', 'Club archive and kiosk', SOON.valhalla) +
@@ -942,20 +942,95 @@
       tile('#/upload', '📸', 'Share old photos and stories', 'The 70th archive');
     wireCopy(v); wireSoon(v); wireBoard(v);
   }
+  /* ---------- The members list (red and black, like the newsletter) ----------
+     Comes from the "Members" tab, which the monthly bank update refreshes from the membership register. */
+  function memName(m) { return m.f + ' ' + m.s; }
+  function memOwes(m) { return !m.ok && !m.h; }
+  function memRow(m, i) {
+    return '<button type="button" class="mem' + (memOwes(m) ? ' owes' : '') + '" data-mem="' + i + '">' + esc(m.f) + ' <b>' + esc(m.s) + '</b>' + (m.to ? ' (' + m.to + ')' : '') +
+      (memOwes(m) ? '<span class="sr"> owes subs</span>' : '') + '</button>';
+  }
+  function memStats(M) {
+    var pct = M.goal ? Math.min(100, Math.round(100 * M.goalPaid / M.goal)) : 0, left = Math.max(0, M.goal - M.goalPaid);
+    function box(n, label, cls) { return '<div class="stat ' + cls + '"><b>' + n + '</b><span>' + label + '</span></div>'; }
+    return '<div class="card" id="mstats"><h2 style="margin-top:0">Longhorns ' + M.year + '</h2><div class="stats">' +
+      box(M.paid, 'paid up', 'good') + box(M.due, 'due to renew', 'warn') + box(M.lapsed, 'to win back', 'bad') + '</div>' +
+      (M.goal && M.goalYear ? '<div class="goal"><b>' + (M.goalYear === 2027 ? '70th year goal' : M.goalYear + ' goal') + ': ' + M.goal + ' members</b>' +
+        '<div class="bar" role="img" aria-label="' + M.goalPaid + ' of ' + M.goal + '"><i style="width:' + pct + '%"></i></div>' +
+        '<div class="small"><b>' + M.goalPaid + '</b> paid for ' + M.goalYear + ' so far. ' + (left ? '<b>' + left + '</b> to go.' : 'We made it! 🤘') + '</div></div>' : '') +
+      (M.updated ? '<p class="small muted" style="margin-bottom:0">From the bank records to ' + esc(M.updated) + '. Updated monthly.</p>' : '') + '</div>';
+  }
+  function memStatus(m, M) {
+    var name = esc(memName(m));
+    if (m.h) return '<div class="mstat good"><b>' + name + '</b><p>Honorary member. No subs to pay.</p></div>';
+    if (m.ok) return '<div class="mstat good"><b>' + name + '</b><p>✔ Paid up to the end of ' + (m.to || M.year) + '. Thank you!</p>' +
+      (m.to ? '' : '<p class="small">Want to get ahead? $30 covers ' + (M.year + 1) + '.</p>') + '</div>';
+    return '<div class="mstat bad"><b>' + name + '</b><p>In the red for ' + M.year + '.</p>' +
+      '<p class="small">Paid last year? <b>$30</b> covers this year. Missed more than that, or not sure? <b>$50</b> clears everything you owe and covers this year too.</p>' +
+      bankBox(CONFIG.join.bank, CONFIG.join.reference) +
+      '<label for="m-amt">Already paid? Tell the treasurer</label><div class="row"><select id="m-amt"><option>$50</option><option>$30</option><option>Another amount</option></select>' +
+      '<button type="button" class="btn sm" id="m-paid">I\'ve paid</button></div>' +
+      '<p class="small muted">The name turns black after the next bank update.</p></div>';
+  }
+  function memCard(M) {
+    var blk = M.list.map(function (m, i) { return m.h ? '' : memRow(m, i); }).join(''), hon = M.list.map(function (m, i) { return m.h ? memRow(m, i) : ''; }).join('');
+    return '<div class="card" id="mlook"><h2 style="margin-top:0">Are you a member?</h2><p class="small">Type your name to see if you are on the list and paid up.</p>' +
+      '<input id="m-q" type="search" autocomplete="off" placeholder="Your name" aria-label="Your name"><div id="m-hits"></div><div id="m-one"></div></div>' +
+      '<details class="card" id="mlist"><summary><b>See the full members list</b> (' + M.list.length + ')</summary>' +
+      '<p class="small">Names in <b>black</b> are paid up. Names in <b class="owes">red</b> still owe their subs. A year in brackets means paid ahead to the end of that year.</p>' +
+      '<div class="mems">' + blk + '</div>' + (hon ? '<h3>Honorary members</h3><div class="mems">' + hon + '</div>' : '') + '</details>';
+  }
+  function wireMembers(v, M) {
+    var q = $('#m-q', v), hits = $('#m-hits', v), one = $('#m-one', v);
+    function show(i, scroll) {
+      var m = M.list[i]; if (!m) return;
+      hits.innerHTML = ''; q.value = ''; one.innerHTML = memStatus(m, M); wireCopy(one);
+      if (scroll) $('#mlook', v).scrollIntoView({ block: 'start' });
+      if ($('#m-paid', one)) $('#m-paid', one).onclick = function () {
+        this.disabled = true; this.textContent = 'Sending…';
+        sendSubs([{ type: 'paid', by: S.me ? S.me.name : memName(m), byId: S.me && !S.me.isNew ? S.me.id : '', data: { name: memName(m), amount: $('#m-amt', one).value } }], function () {
+          one.innerHTML = '<div class="mstat good"><b>' + esc(memName(m)) + '</b><p>Thanks! The treasurer has been told. The name turns black after the next bank update.</p></div>';
+        });
+      };
+    }
+    function wire(box) { $$('[data-mem]', box).forEach(function (b) { b.onclick = function () { show(+b.dataset.mem, true); }; }); }
+    q.oninput = function () {
+      var t = Core.norm(q.value); one.innerHTML = '';
+      if (t.length < 2) { hits.innerHTML = ''; return; }
+      var words = t.split(' '), found = [];
+      M.list.forEach(function (m, i) {
+        var parts = Core.norm(memName(m) + ' ' + (m.a || '')).split(' ');
+        if (words.every(function (w) { return parts.some(function (p) { return p.indexOf(w) === 0; }); })) found.push(memRow(m, i));
+      });
+      hits.innerHTML = found.length ? '<div class="mems">' + found.slice(0, 12).join('') + '</div>' +
+          (found.length > 12 ? '<p class="small muted">Keep typing to narrow it down.</p>' : '')
+        : '<div class="mstat"><b>Not on the list</b><p>Try just your surname in case we have your first name differently. If you are still not there, you are not a member yet, so come and join us.</p><button type="button" class="btn sm" id="m-join">Join now</button></div>';
+      wire(hits);
+      if ($('#m-join', hits)) $('#m-join', hits).onclick = function () {
+        if (!$('#j-name', v).value) $('#j-name', v).value = q.value.trim();
+        $('#jform', v).scrollIntoView({ block: 'start' });
+      };
+    };
+    wire($('#mlist', v));
+    // This phone already knows who you are: show your own status straight away
+    var me = S.me && Core.norm((P(S.me.id) || S.me).name), mine = -1;
+    if (me) M.list.forEach(function (m, i) { if (Core.norm(memName(m)) === me || (m.a && Core.norm(m.a) === me)) mine = i; });
+    if (mine >= 0) show(mine);
+  }
   function joinPage(v) {
-    var j = CONFIG.join, me = S.me && P(S.me.id);
-    v.innerHTML = '<div class="card hero"><h1>Be a Longhorn</h1><p>' + esc(j.who) + '</p></div>' +
+    var j = CONFIG.join, me = S.me && P(S.me.id), M = st().members;
+    v.innerHTML = '<div class="card hero"><h1>Be a Longhorn</h1><p>' + esc(j.who) + '</p></div>' + (M ? memStats(M) + memCard(M) : '') +
       '<div class="card"><h2 style="margin-top:0">Fees</h2><ul>' + j.fees.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' +
       '<h2>What members get</h2><ul>' + j.perks.map(function (f) { return '<li>' + esc(f) + '</li>'; }).join('') + '</ul>' +
       '<h2>How to pay</h2>' + bankBox(j.bank, j.reference) + '<p class="small muted">' + esc(j.contact) + '</p></div>' +
-      '<div class="card"><h2 style="margin-top:0">Let us know you\'ve joined</h2>' +
+      '<div class="card" id="jform"><h2 style="margin-top:0">New member? Join here</h2><p class="small">Pay your $30 into the account above, then send us your details.</p>' +
       '<label for="j-name">Name</label><input id="j-name" type="text" value="' + esc(me ? me.name : (S.me ? S.me.name : '')) + '">' +
       '<label for="j-email">Email</label><input id="j-email" type="email" autocomplete="email">' +
       '<label for="j-phone">Phone</label><input id="j-phone" type="tel" autocomplete="tel">' +
       '<label for="j-cmt">Anything else? (optional)</label><textarea id="j-cmt" placeholder="e.g. Paid $50 today"></textarea>' +
       '<div class="note">Recorded in the Longhorns register for the committee only. Not shown in the app.</div>' +
       '<button class="btn block" id="j-send">Send to the treasurer</button></div>';
-    wireCopy(v);
+    wireCopy(v); if (M) wireMembers(v, M);
     $('#j-send').onclick = function () {
       var name = $('#j-name').value.trim(), em = $('#j-email').value.trim(), ph = $('#j-phone').value.trim();
       if (!name) return toast('Put your name in');
@@ -1039,6 +1114,7 @@
       case 'dispute': return 'Says this is wrong: ' + lt + '<div class="small">"' + esc(x.comment) + '"</div>';
       case 'remove': return 'Asks to remove the details of ' + n(x.personId) + (x.comment ? '<div class="small">"' + esc(x.comment) + '"</div>' : '');
       case 'join': return 'Membership: <b>' + esc(x.name) + '</b><div class="small">' + [x.email, x.phone, x.comment].filter(Boolean).map(esc).join('<br>') + '</div>';
+      case 'paid': return '<b>' + esc(x.name) + '</b> says they have paid their subs' + (x.amount ? ': <b>' + esc(x.amount) + '</b>' : '') + (x.comment ? '<div class="small">' + esc(x.comment) + '</div>' : '');
       case 'photos':
         var gs = (d.photos || []).filter(function (g) { return x.ids.indexOf(g.id) >= 0; }), g0 = gs[0] || {};
         if (s.status !== 'pending') { // already dealt with: one line, no buttons
@@ -1196,8 +1272,8 @@
       return '<div class="card"><div>' + describe(d, s) + '</div>' + (s.data.photo ? photoImg(s.data.photo, 'thumb') : '') +
         '<div class="small muted" style="margin:6px 0">Sent by ' + esc(s.by) + ' · ' + esc(new Date(s.createdAt).toLocaleString()) + '</div>' +
         (s.flags || []).map(function (f) { return '<span class="flag ' + f.level + '">' + esc(f.text) + '</span>'; }).join('') +
-        '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (s.type === 'photos' ? 'Approve all' : s.type === 'copyreq' ? 'Done' : isDispute ? 'Agree: take it out' : 'Approve') + '</button>' +
-        '<button class="btn sm danger" data-reject="' + s.id + '" data-kind="' + s.type + '">' + (s.type === 'photos' ? 'Reject all' : s.type === 'copyreq' ? 'Ignore' : isDispute ? 'Keep it' : 'Reject') + '</button></div></div>';
+        '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (s.type === 'photos' ? 'Approve all' : s.type === 'copyreq' || s.type === 'paid' ? 'Done' : isDispute ? 'Agree: take it out' : 'Approve') + '</button>' +
+        '<button class="btn sm danger" data-reject="' + s.id + '" data-kind="' + s.type + '">' + (s.type === 'photos' ? 'Reject all' : s.type === 'copyreq' || s.type === 'paid' ? 'Ignore' : isDispute ? 'Keep it' : 'Reject') + '</button></div></div>';
     }).join('') : '<p class="empty">Nothing waiting. 🍺</p>') +
       (done.length ? '<h2>Recently dealt with</h2><div class="card small">' + done.map(function (s) {
         return '<div style="padding:4px 0;border-bottom:1px solid #EDF3F8">' + (s.status === 'approved' ? '✔' : '✕') + ' ' + describe(d, s).replace(/<div[^>]*>.*?<\/div>/g, '') + ' <span class="muted">(' + esc(s.by) + (s.auto ? ', went straight in' : s.reviewedBy === 'email' ? ', from email' : '') + ')</span></div>';
