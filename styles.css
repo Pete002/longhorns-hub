@@ -256,4 +256,4 @@ fieldset.fs-subj legend { color: #1d5fa3; } fieldset.fs-sen legend { color: #1f7
 /* Committee: photos left out of a batch */
 .gpick .btn { display: block; width: 100%; margin: 6px 0 0; padding-left: 4px; padding-right: 4px; }
 .gpick.out .gthumb { opacity: .3; }
-.gpick.out .small { text-decoration: line-through; }
+.gpick.out div.small { opacity: .5; }
