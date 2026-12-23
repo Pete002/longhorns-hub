@@ -1493,9 +1493,19 @@
   async function loadFiles(el) {
     var imgs = $$('img[data-file]', el).filter(function (i) { return !i.src; });
     if (!imgs.length) return;
-    var ids = imgs.map(function (i) { return i.dataset.file; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
-    var map = await Api.files(ids, S.adminPin || S.pin);
-    imgs.forEach(function (i) { if (map[i.dataset.file]) i.src = map[i.dataset.file]; else i.classList.add('nofile'); });
+    // A dozen at a time, three lots at once, so pictures appear as they arrive
+    var lots = [], next = 0;
+    for (var k = 0; k < imgs.length; k += 12) lots.push(imgs.slice(k, k + 12));
+    async function lane() {
+      while (next < lots.length) {
+        var lot = lots[next++].filter(function (i) { return i.isConnected; }); // moved to another page: don't bother
+        if (!lot.length) continue;
+        var ids = lot.map(function (i) { return i.dataset.file; }).filter(function (x, i, a) { return a.indexOf(x) === i; });
+        var map = await Api.files(ids, S.adminPin || S.pin);
+        lot.forEach(function (i) { if (map[i.dataset.file]) i.src = map[i.dataset.file]; else i.classList.add('nofile'); });
+      }
+    }
+    await Promise.all([lane(), lane(), lane()]);
   }
   function photoStrip(p) {
     var gp = photosOf(p.id); if (!gp.length) return '';
@@ -1503,6 +1513,8 @@
       (gp.length > 12 ? '<a class="btn sm ghost" href="#/gallery?who=' + p.id + '">See all ' + gp.length + '</a>' : '') + '</div>';
   }
   function yearText(y) { return y ? esc(y) : ''; }
+  // From a collection, and nobody has told us the year yet
+  function yearNeeded(g) { return !!g.credit && (!g.year || g.guess === g.year); }
 
   /* Gallery: newest first, filter by decade and album, search by name or nickname */
   /* Private albums: a box at the top of the archive, and a page for each one */
@@ -1584,7 +1596,7 @@
       '<div class="row" style="margin:8px 0"><select id="gdec"><option value="">Any decade</option>' + DECADES.map(function (d) { return '<option' + (r.q.decade === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
       '<select id="galb"><option value="">Any album</option>' + Core.ALBUMS.map(function (a) { return '<option' + (r.q.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select></div>' +
       (nSec ? '<label class="check"><input type="checkbox" id="gsec"' + (r.q.second ? ' checked' : '') + '> Needs a second opinion (' + nSec + ')</label>' : '') +
-      '<div id="gcount" class="small muted"></div><div class="ggrid big" id="ggrid"></div>';
+      '<div id="gcount" class="small muted"></div><div class="ggrid big" id="ggrid"></div><button class="btn ghost" id="gmore" style="width:100%;margin:12px 0" hidden></button>';
     var whoId = who ? who.id : '';
     function draw() {
       var q = $('#gq').value.trim(), dec = $('#gdec').value, alb = $('#galb').value, ids = null, sec = $('#gsec') && $('#gsec').checked;
@@ -1599,7 +1611,19 @@
       });
       $('#gcount').textContent = list.length + ' of ' + all.length;
       S.gOrder = list.map(function (g) { return g.id; }); // swiping on a photo follows what is shown here
-      $('#ggrid').innerHTML = list.length ? list.slice(0, 120).map(function (g) { return thumbBox(g); }).join('') :
+      // 60 at a time. Coming back from a photo keeps as many as were showing.
+      var key = [r.q.share, whoId, q, dec, alb, sec].join('|'), STEP = 60;
+      if (S.gKey !== key) { S.gKey = key; S.gShown = STEP; }
+      function more() {
+        var b = $('#gmore'), left = list.length - S.gShown;
+        b.hidden = left <= 0; b.textContent = 'Show more (' + left + ' to go)';
+        b.onclick = function () {
+          $('#ggrid').insertAdjacentHTML('beforeend', list.slice(S.gShown, S.gShown + STEP).map(function (g) { return thumbBox(g); }).join(''));
+          S.gShown += STEP; more(); loadFiles($('#ggrid'));
+        };
+      }
+      more();
+      $('#ggrid').innerHTML = list.length ? list.slice(0, S.gShown).map(function (g) { return thumbBox(g); }).join('') :
         '<p class="empty">' + (all.length ? 'Nothing matches that.' : sh && sh.inbox ? 'Nothing here any more.' : sh ? 'No photos in this album yet. <a href="#/upload?share=' + esc(sh.id) + '">Add some</a>.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
       loadFiles($('#ggrid'));
     }
@@ -1636,7 +1660,8 @@
       (tagged.length ? '<p>In it: ' + tagged.join(', ') + '</p>' + (sugTags.length ? '<p class="small muted">Greyed-out names are suggestions. Tap one if you know whether it\'s right.</p>' : '') :
         '<p class="small muted">Nobody tagged yet. Know who\'s in it? Tap "Tag someone / add info".</p>') +
       (g.story ? '<p>' + esc(g.story).replace(/\n/g, '<br>') + '</p>' : '') +
-      '<p class="small muted">Shared by ' + esc(g.by) + '</p>' +
+      (yearNeeded(g) ? '<p class="small"><b>' + (g.year ? 'The date is our best guess.' : 'We don\'t know the year.') + '</b> Know when it was? Tap "Tag someone / add info".</p>' : '') +
+      '<p class="small muted">' + (g.credit ? esc(g.credit) : 'Shared by ' + esc(g.by)) + '</p>' +
       (g.comments && g.comments.length ? '<div class="gcomments">' + g.comments.map(function (c) {
         return '<p><b>' + esc(c.by) + ':</b> ' + esc(c.text).replace(/\n/g, '<br>') + '</p>';
       }).join('') + '</div>' : '') +
@@ -1661,7 +1686,7 @@
         if (!g.shareId && g.byId === me && myShares().length) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gprivate">🔒 Move to a private album</button></p>';
         return '';
       })() +
-      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: edit details</button>' + (g.shareId ? '' : '<button class="btn sm ghost" id="gback">Admin: send back as private</button>') + '<button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
+      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: edit details</button>' + (g.shareId || g.credit ? '' : '<button class="btn sm ghost" id="gback">Admin: send back as private</button>') + '<button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
       '</div>';
     loadFiles(v).then(function () {
       var img = $('#gimg'); if (!img || !g.fileId) return;

@@ -8,7 +8,7 @@
 var Core = (function () {
   var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move', 'delphoto', 'paid'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
-  var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Documents', 'Other'];
+  var ALBUMS = ['Early years', 'Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Documents', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
 
   function uid(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -222,6 +222,26 @@ var Core = (function () {
       if (who !== c.byId || !inShare(share(st, c.shareId), who)) throw new Error(NEED_PIN);
     }
     c.status = 'sending'; c.createdAt = now; st.photos.push(c); return c;
+  }
+  /* A whole collection at once (such as Storky's photos), picked and checked before it is loaded.
+     info: { by, credit }; rows: [{ id, year, album, caption, guess }]; files: { 'g_x.jpg': fileId, 'g_x_small.jpg': fileId }.
+     Goes straight in as approved. Anything already there is left alone, so it is safe to run again.
+     guess: the year was estimated, so the app asks people to put it right. */
+  function addCollection(st, info, rows, files, now) {
+    var by = str(info && info.by, 80), credit = str(info && info.credit, 200), added = 0, skipped = 0;
+    if (!by || !credit) throw new Error('The collection needs a name and a credit');
+    if (!Array.isArray(rows) || !rows.length) throw new Error('The collection is empty');
+    st.photos = st.photos || [];
+    var ready = rows.map(function (r) { // check every one first: all go in or none do
+      var c = cleanPhotoMeta({ year: r.year || undefined, album: r.album, caption: r.caption, tags: [] }, { id: cleanId(r.id, 'g'), kind: 'photo' });
+      c.fileId = files[c.id + '.jpg']; c.thumbId = files[c.id + '_small.jpg'];
+      if (!c.fileId || !c.thumbId) throw new Error('Picture missing for ' + c.id);
+      if (r.guess && c.year) c.guess = c.year;
+      c.by = by; c.byId = ''; c.credit = credit; c.others = false; c.status = 'approved'; c.createdAt = now;
+      return c;
+    });
+    ready.forEach(function (c) { if (photo(st, c.id)) skipped++; else { st.photos.push(c); added++; } });
+    return { added: added, skipped: skipped };
   }
   // A tag can name someone still waiting to be added: approving the tag approves them too.
   // Returns false if they were rejected or deleted (then the tag is dropped).
@@ -600,6 +620,7 @@ var Core = (function () {
       var g = photo(st, id);
       if (!g || (g.status !== 'pending' && g.status !== 'approved')) throw new Error('Photo not found');
       if (g.shareId) throw new Error('That photo is already private');
+      if (g.credit) throw new Error('That one is from a collection, not a member. Use "remove now" instead');
       if (!person(st, g.byId)) throw new Error('The person who shared it is no longer in the tree');
       return g;
     });
@@ -722,7 +743,7 @@ var Core = (function () {
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view, members: members,
     autoApprove: autoApprove, approveAll: approveAll,
     share: share, inShare: inShare, canSee: canSee, pinProblem: pinProblem,
-    photo: photo, decadeOf: decadeOf, SUG_KINDS: SUG_KINDS, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, ALBUMS: ALBUMS,
+    photo: photo, decadeOf: decadeOf, SUG_KINDS: SUG_KINDS, cleanPhotoMeta: cleanPhotoMeta, cleanUpload: cleanUpload, addUpload: addUpload, addCollection: addCollection, ALBUMS: ALBUMS,
     MAX_PHOTO: MAX_PHOTO
   };
 })();
