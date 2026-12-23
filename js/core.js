@@ -8,7 +8,7 @@
 var Core = (function () {
   var TYPES = ['person', 'profile', 'link', 'confirm', 'dispute', 'remove', 'join', 'photos', 'untag', 'copyreq', 'takedown', 'photoinfo', 'suggest', 'vote', 'share', 'move', 'delphoto', 'paid'];
   // Gallery albums. Only the committee adds new ones (change them here; the app and the backend both use this list).
-  var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Other'];
+  var ALBUMS = ['Long Lunch', 'Tathra', 'Eastwood', 'First Friday', 'Premiership year', 'Tours', 'Juniors history', 'Documents', 'Other'];
   var MAX_PHOTO = 60000; // characters of a data: URL (about 45 KB of JPEG)
 
   function uid(prefix) { return prefix + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
@@ -703,7 +703,20 @@ var Core = (function () {
     return copy;
   }
 
+  /* Documents: PDFs in Drive, one folder per section. The file name says what each one is:
+     2016_Longhorns_Newsletter_No3.pdf, 1991-08-03_Longhorns_Foundation-Meeting_Minutes.pdf */
+  function docFrom(id, section, file) {
+    var base = String(file || "").replace(/\.pdf$/i, ""), m = /^(\d{4})(?:-(\d\d))?(?:-(\d\d))?_(.+)$/.exec(base);
+    var d = { id: String(id), section: String(section), year: m ? m[1] : "", date: m && m[3] ? m[1] + "-" + m[2] + "-" + m[3] : "" };
+    var rest = (m ? m[4] : base.replace(/^Undated_/i, "")).replace(/^(Longhorns|Vikings)_/i, "");
+    var n = /^Newsletter_No(\d+)$/i.exec(rest);
+    if (n && d.year) { d.no = +n[1]; d.title = "Newsletter No. " + d.no + ", " + d.year; }
+    else d.title = rest.replace(/_/g, ", ").replace(/-/g, " ") || "Document";
+    return d;
+  }
+
   return {
+    docFrom: docFrom,
     uid: uid, empty: empty, norm: norm, similar: similar, nicks: nicks, person: person, link: link, seniorLink: seniorLink,
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, pendingPerson: pendingPerson, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view, members: members,

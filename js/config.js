@@ -1,6 +1,6 @@
 /* Settings for the Vikings Longhorns Hub. Bump `version` (and VERSION in sw.js) every release. */
 var CONFIG = {
-  version: '0.9.0',
+  version: '0.10.0',
   appName: 'Vikings Longhorns Hub',
   // Google Apps Script web app (Longhorns Hub Backend, in the "Longhorns Hub Data" Sheet). Empty = demo mode with made-up data.
   apiUrl: 'https://script.google.com/macros/s/AKfycbz3ghv3btT3Eatj5qpPa7VtnqNvXxcBZnZfsok8-5fOdR8tTjjBgL0jJQUxEqDKj-jYnQ/exec',
@@ -16,6 +16,8 @@ var CONFIG = {
     reference: 'Your name and "subs"',
     contact: 'Or see the Treasurer: Peter Walsh 0439 945 967'
   },
+  // Where members can email old documents (Documents page)
+  secretaryEmail: 'secretary.longhorns@vikingswollongong.com.au',
   donate: [
     { title: 'Vikings Longhorns', text: 'Helps the Longhorns run events and look after Valhalla.',
       bank: { name: 'Vikings Longhorns', bsb: '641-800', account: '001146367' }, reference: 'Your name and "donation"' },

@@ -144,9 +144,9 @@
     if (!S.pin) { $('#tabs').hidden = true; return pinScreen(v); }
     $('#tabs').hidden = false;
     var r = route();
-    var tab = { home: 'home', p: 'tree', tree: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more', gallery: 'home', photo: 'home', upload: 'home' }[r.page] || 'home';
+    var tab = { home: 'home', p: 'tree', tree: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more', gallery: 'home', photo: 'home', upload: 'home', docs: 'home', doc: 'home' }[r.page] || 'home';
     $$('#tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === tab); });
-    var pages = { home: homePage, tree: treePage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage, gallery: galleryPage, photo: photoPage, upload: uploadPage };
+    var pages = { home: homePage, tree: treePage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage, gallery: galleryPage, photo: photoPage, upload: uploadPage, docs: docsPage, doc: docPage };
     (pages[r.page] || homePage)(v, r);
     window.scrollTo(0, 0);
   }
@@ -188,6 +188,7 @@
       tile('#/join', '🤘', 'Members and joining', d.members ? d.members.paid + ' paid up for ' + d.members.year + '. Are you?' : '$30 for the year') +
       tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
       tile('#/gallery', '📸', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
+      tile('#/docs', '📰', 'Documents', 'Old newsletters, back to 2005') +
       tile('', '🏛️', 'Valhalla', 'Club archive and kiosk', SOON.valhalla) +
       '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals' + (S.adminPin && d.pending ? ' (' + d.pending + ' waiting)' : '') + '</a>' +
       (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
@@ -1385,6 +1386,101 @@
     $('#b-json').onclick = function () { saveFile(today + '_Longhorns_Fresher-Tree_Backup.json', JSON.stringify(d, null, 1), 'application/json'); };
   }
 
+  /* ---------- Documents ----------
+     PDFs from the Documents folder in the committee's Drive (see Code.gs). Read inside the app with pdf.js,
+     which only loads when someone opens a document. Once opened, a document stays on the phone. */
+  function docsAll() { return store.get('lh-docs', null) || []; }
+  function sameSection(d) {
+    return docsAll().filter(function (x) { return x.section === d.section; }).sort(function (a, b) {
+      return String(a.date || a.year).localeCompare(String(b.date || b.year)) || (a.no || 0) - (b.no || 0) || a.title.localeCompare(b.title);
+    });
+  }
+  async function getDocs() {
+    var res = await Api.call({ action: 'docs', pin: S.adminPin || S.pin });
+    if (!res.ok) throw new Error(res.error);
+    var was = JSON.stringify(docsAll()); store.set('lh-docs', res.docs); return JSON.stringify(res.docs) !== was;
+  }
+  // Issues missing between the first and last year we have (there were six a year)
+  function missingNews() {
+    var news = docsAll().filter(function (d) { return d.no; }), out = [], years = news.map(function (d) { return +d.year; });
+    if (!news.length) return out;
+    for (var y = Math.min.apply(null, years); y <= Math.max.apply(null, years); y++) for (var n = 1; n <= 6; n++)
+      if (!news.some(function (d) { return +d.year === y && d.no === n; })) out.push('No. ' + n + ', ' + y);
+    return out;
+  }
+  function missingBox() {
+    var gaps = missingNews(), mail = CONFIG.secretaryEmail;
+    return '<div class="card"><h2 style="margin-top:0">Are we missing anything?</h2>' +
+      '<p>Do you have something you can contribute? An old newsletter, a programme, a team list, a letter? We would love a copy.</p>' +
+      (gaps.length && gaps.length <= 6 ? '<p><b>Newsletters we are still looking for:</b> ' + gaps.map(esc).join('; ') + '.</p>' : '') +
+      '<a class="btn block" href="#/upload?album=Documents">📤 Send it to the committee here</a>' +
+      '<p class="small muted">PDFs or photos of the pages. The committee checks everything before it shows.</p>' +
+      '<p>Or email it to the Secretary: <a class="mail" href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent('Something for the Longhorns archive') + '">' + esc(mail) + '</a></p></div>';
+  }
+  function docsPage(v) {
+    var got = store.get('lh-docs', null);
+    function draw(msg) {
+      var sent = photos().filter(function (g) { return g.album === 'Documents' && !g.shareId; }); // approved, from the Share screen
+      var all = docsAll(), sections = all.map(function (d) { return d.section; }).filter(function (x, i, a) { return a.indexOf(x) === i; })
+        .sort(function (a, b) { return (a === 'Newsletters' ? 0 : 1) - (b === 'Newsletters' ? 0 : 1) || a.localeCompare(b); });
+      v.innerHTML = '<h1>Documents</h1>' + (msg ? '<p class="empty">' + esc(msg) + '</p>' : '') + sections.map(function (sec) {
+        var list = sameSection({ section: sec }), news = list.filter(function (d) { return d.no; }), other = list.filter(function (d) { return !d.no; });
+        var years = news.map(function (d) { return d.year; }).filter(function (x, i, a) { return a.indexOf(x) === i; }).reverse();
+        return '<div class="card"><h2 style="margin-top:0">' + esc(sec) + '</h2>' +
+          (news.length ? '<p class="small muted">' + news.length + ' issues, ' + esc(years[years.length - 1]) + ' to ' + esc(years[0]) + '. Tap a number to read it. Most are from the collection of the late John "Storky" Martin.</p>' +
+            years.map(function (y) {
+              return '<div class="nyear"><b>' + esc(y) + '</b><span>' + news.filter(function (d) { return d.year === y; }).map(function (d) {
+                return '<a href="#/doc/' + esc(d.id) + '" aria-label="' + esc(d.title) + '">' + d.no + '</a>'; }).join('') + '</span></div>';
+            }).join('') : '') +
+          (other.length ? '<ul class="plist">' + other.map(function (d) {
+            return '<li><a href="#/doc/' + esc(d.id) + '"><span>📄</span><span>' + esc(d.title) + (d.year ? '<br><span class="small muted">' + esc(d.year) + '</span>' : '') + '</span></a></li>'; }).join('') + '</ul>' : '') + '</div>';
+      }).join('') +
+      (sent.length ? '<div class="card"><h2 style="margin-top:0">Sent in by members</h2><div class="ggrid">' + sent.map(function (g) { return thumbBox(g); }).join('') + '</div></div>' : '') + missingBox();
+      loadFiles(v);
+    }
+    draw(got ? '' : 'Getting the list…');
+    getDocs().then(function (changed) { if (route().page === 'docs' && (changed || !got)) draw(docsAll().length ? '' : 'Nothing here yet.'); })
+      .catch(function (e) { if (route().page === 'docs' && !got) draw(e.message === 'pin' ? 'Please sign in again.' : 'No signal. The list needs signal the first time.'); });
+  }
+  var pdfjs = null;
+  async function loadPdfjs() {
+    if (!pdfjs) {
+      var m = await import(new URL('vendor/pdf.min.mjs', location.href).href);
+      m.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.mjs', location.href).href; pdfjs = m;
+    }
+    return pdfjs;
+  }
+  async function docPage(v, r) {
+    var d = docsAll().filter(function (x) { return x.id === r.id; })[0];
+    if (!d) { v.innerHTML = '<p class="empty">Open it from the list. <a href="#/docs">Documents</a></p>'; return; }
+    var list = sameSection(d), i = list.map(function (x) { return x.id; }).indexOf(d.id), prev = list[i - 1], next = list[i + 1];
+    var nav = '<div class="row docnav">' + (prev ? '<a class="btn sm ghost" href="#/doc/' + esc(prev.id) + '">← Older</a>' : '<span></span>') + (next ? '<a class="btn sm ghost" href="#/doc/' + esc(next.id) + '">Newer →</a>' : '<span></span>') + '</div>';
+    v.innerHTML = '<p><a href="#/docs">← Documents</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">' + esc(d.title) + '</h1><button class="btn sm" id="dsave" disabled>Save or share</button></div>' +
+      nav + '<div id="dpages"><p class="empty">Opening…</p></div>' + nav;
+    var box = $('#dpages', v), blob, pdf;
+    function here() { return document.body.contains(box); } // they may have moved on while it loaded
+    try { blob = await Api.doc(d.id, S.adminPin || S.pin); } catch (e) { if (here()) box.innerHTML = '<p class="empty">' + esc(e.message) + '</p>'; return; }
+    if (!here()) return;
+    $('#dsave', v).disabled = false;
+    $('#dsave', v).onclick = function () { saveFile('Longhorns_' + d.title.replace(/[^\w]+/g, '-') + '.pdf', blob, 'application/pdf'); };
+    try {
+      var lib = await loadPdfjs();
+      pdf = await lib.getDocument({ data: new Uint8Array(await blob.arrayBuffer()), isEvalSupported: false }).promise;
+      if (!here()) { pdf.destroy(); return; }
+      box.innerHTML = '';
+      for (var n = 1; n <= pdf.numPages; n++) {
+        var page = await pdf.getPage(n), one = page.getViewport({ scale: 1 }), c = document.createElement('canvas');
+        if (!here()) break;
+        // sharp enough to pinch in on, without using too much of the phone's memory
+        var vp = page.getViewport({ scale: Math.min(1700, Math.max(1100, box.clientWidth * (window.devicePixelRatio || 1) * 1.4)) / one.width });
+        c.width = Math.floor(vp.width); c.height = Math.floor(vp.height); c.className = 'dpage'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', 'Page ' + n + ' of ' + pdf.numPages);
+        box.appendChild(c);
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise; page.cleanup();
+      }
+      pdf.destroy();
+    } catch (e) { if (here()) box.innerHTML = '<p class="empty">This phone could not show it here. Tap <b>Save or share</b> to open it.</p>'; }
+  }
+
   /* ---------- The 70th archive (gallery) ----------
      Files are private in the committee's Drive; Api.files() fetches them (after the PIN check) and keeps copies on the phone. */
   var DECADES = ['1950s', '1960s', '1970s', '1980s', '1990s', '2000s', '2010s', '2020s'];
@@ -1837,7 +1933,7 @@
       '<div id="uitems"></div></div>' +
       '<div class="card"><h2 style="margin-top:0">About this lot</h2>' +
       '<label>When? (required)</label>' + yearPickers('') +
-      '<label for="ualb">Album</label><select id="ualb"><option value="">Pick one (optional)</option>' + Core.ALBUMS.map(function (a) { return '<option>' + esc(a) + '</option>'; }).join('') + '</select>' +
+      '<label for="ualb">Album</label><select id="ualb"><option value="">Pick one (optional)</option>' + Core.ALBUMS.map(function (a) { return '<option' + (r && r.q.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select>' +
       '<label for="ustory">The story behind them (optional)</label><textarea id="ustory" placeholder="Who, where, what happened…"></textarea>' +
       '<label for="ushare">Who can see them?</label><select id="ushare"><option value="">Everyone: the public archive</option>' +
       (isVerified(me.id) ? myShares() : []).map(function (s) { return '<option value="' + esc(s.id) + '"' + (S.upShare === s.id ? ' selected' : '') + '>🔒 Only the private album "' + esc(s.name) + '"</option>'; }).join('') +

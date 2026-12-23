@@ -71,6 +71,18 @@ var Api = (function () {
     ['M007', 'Mick', "O'BRIEN", 'Member', '2025'], ['M008', 'Richard', 'STONE', 'Member', '2027', 'Dick Stone'], ['M009', 'Old', 'TIMER', 'Deceased', '2026'],
     ['M010', 'Steve', 'NGUYEN', 'Member', '2026'], ['M011', 'Tom', 'HADLEY', 'Member', '2019'], ['M012', 'Bartholomew', 'FEATHERSTONEHAUGH', 'Member', '2030']
   ], { year: '2026', updated: '20 December 2026', goalYear: '2027', goal: '10' });
+  // Made-up documents for demo mode (the real ones are PDFs in the Documents folder in Drive)
+  function demoDocs() {
+    var out = [Core.docFrom('dd_min', 'Club history', '1991-08-03_Longhorns_Foundation-Meeting_Minutes.pdf')];
+    for (var y = 2015; y <= 2024; y++) for (var n = 1; n <= 6; n++) if (!(y === 2015 && n === 5)) out.push(Core.docFrom('dd_' + y + n, 'Newsletters', y + '_Longhorns_Newsletter_No' + n + '.pdf'));
+    return out;
+  }
+  function demoPdf(title) {
+    var text = 'BT /F1 28 Tf 60 700 Td (' + title.replace(/[()\\]/g, '') + ') Tj 0 -40 Td /F1 14 Tf (Demo copy, made-up content) Tj ET';
+    var page = '<</Type/Page/Parent 2 0 R/MediaBox[0 0 595 842]/Resources<</Font<</F1 4 0 R>>>>/Contents 5 0 R>>endobj\n';
+    return 'data:application/pdf;base64,' + btoa('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R 6 0 R]/Count 2>>endobj\n3 0 obj' + page + '6 0 obj' + page +
+      '4 0 obj<</Type/Font/Subtype/Type1/BaseFont/Helvetica>>endobj\n5 0 obj<</Length ' + text.length + '>>stream\n' + text + '\nendstream endobj\ntrailer<</Root 1 0 R>>\n%%EOF');
+  }
   var demoFiles = {};
   function demoThumbs() { try { return JSON.parse(localStorage.getItem('lh-demo-thumbs')) || {}; } catch (e) { return {}; } }
   function viewOf(st, admin, who) { var v = Core.view(st, admin, who); v.donors = DEMO_DONORS; v.members = DEMO_MEMBERS; return v; }
@@ -104,6 +116,12 @@ var Api = (function () {
     if (req.me && req.mpin) { checked = demoCheck(req.me, req.mpin); if (checked === 'ok') who = req.me; }
     if (checked) res.verified = checked === 'ok' ? true : checked;
     if (req.action === 'data') { res.data = viewWithPins(st, false, who); return res; }
+    if (req.action === 'docs') { res.docs = demoDocs(); return res; }
+    if (req.action === 'doc') {
+      var dd = demoDocs().filter(function (x) { return x.id === req.id; })[0];
+      if (!dd) return { ok: false, error: 'That document is not in the archive' };
+      res.file = demoPdf(dd.title); return res;
+    }
     if (req.action === 'checkpin') return { ok: true, result: demoCheck(req.pid, req.ppin) };
     if (req.action === 'setpin') {
       var all = demoPins(), pid = String(req.pid || ''), problem = Core.pinProblem(req.ppin);
@@ -269,7 +287,20 @@ var Api = (function () {
     return out;
   }
 
-  return { call: call, isDemo: isDemo, queue: queue, flush: flush, outbox: outbox,
+  // One document (a PDF), kept on the phone once opened. Gives back its bytes, or throws with a message to show.
+  async function doc(id, pin) {
+    var c = null, hit = null;
+    try { c = await caches.open('lh-photos'); hit = await c.match(cacheKey(id)); } catch (e) {}
+    if (hit) return hit.blob();
+    var res;
+    try { res = await call({ action: 'doc', pin: pin, id: id }); } catch (e) { throw new Error('No signal - try again when you are online'); }
+    if (!res.ok || !res.file) throw new Error(res.error || 'That document did not open');
+    var blob = await (await fetch(res.file)).blob();
+    try { await c.put(cacheKey(id), new Response(blob)); } catch (e) {}
+    return blob;
+  }
+
+  return { call: call, isDemo: isDemo, doc: doc, queue: queue, flush: flush, outbox: outbox,
     queuePhotos: queuePhotos, countPhotos: countPhotos, photosWaiting: function () { return photoWaiting; }, files: files,
     verified: verified, setVerified: setVerified,
     resetDemo: function () { localStorage.removeItem(DEMO_KEY); localStorage.removeItem(PIN_KEY); localStorage.removeItem(VER_KEY); } };
