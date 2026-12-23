@@ -231,11 +231,12 @@
     function act(b, action, msg) {
       b.onclick = async function () {
         $$('button', box).forEach(function (x) { x.disabled = true; });
-        if (await adminCall({ action: action, id: b.dataset[action === 'approve' ? 'capprove' : 'creject'] })) toast(msg);
+        if (action === 'approve') await approveSub(b.dataset.capprove);
+        else if (await adminCall({ action: action, id: b.dataset.creject })) toast(msg);
         committeeBanner(box);
       };
     }
-    loadFiles(box); wireFixPhotos(box);
+    loadFiles(box); wireFixPhotos(box); wireLeaveOut(box);
     $$('[data-capprove]', box).forEach(function (b) { act(b, 'approve', 'Approved'); });
     $$('[data-creject]', box).forEach(function (b) { act(b, 'reject', 'Done'); });
   }
@@ -1039,12 +1040,18 @@
       case 'join': return 'Membership: <b>' + esc(x.name) + '</b><div class="small">' + [x.email, x.phone, x.comment].filter(Boolean).map(esc).join('<br>') + '</div>';
       case 'photos':
         var gs = (d.photos || []).filter(function (g) { return x.ids.indexOf(g.id) >= 0; }), g0 = gs[0] || {};
+        if (s.status !== 'pending') { // already dealt with: one line, no buttons
+          var inN = gs.filter(function (g) { return g.status === 'approved'; }).length;
+          return '<b>' + gs.length + ' for the archive</b>' + (s.status === 'approved' && inN < gs.length ? ' (' + (gs.length - inN) + ' left out or removed since)' : '');
+        }
+        gs = gs.filter(function (g) { return g.status === 'pending'; });
         return '<b>' + gs.length + ' for the archive</b>' + (g0.year ? ' · ' + esc(g0.year) : '') + (g0.album ? ' · ' + esc(g0.album) : '') +
           (g0.story ? '<div class="small">' + esc(g0.story) + '</div>' : '') +
           '<div class="ggrid">' + gs.map(function (g) {
-            return '<div>' + thumbBox(g, true) + '<div class="small">' + esc(g.caption || g.name || '') + (g.tags && g.tags.length ? ' · ' + g.tags.map(function (id) { return esc(shortName(Core.person(d, id) || (Core.pendingPerson(d, id) || {}).data)); }).join(', ') : '') +
-              '</div><button type="button" class="btn sm ghost" data-fixphoto="' + g.id + '">Fix</button></div>';
-          }).join('') + '</div>';
+            return '<div class="gpick' + (leaveOut[g.id] ? ' out' : '') + '">' + thumbBox(g, true) + '<div class="small">' + esc(g.caption || g.name || '') + (g.tags && g.tags.length ? ' · ' + g.tags.map(function (id) { return esc(shortName(Core.person(d, id) || (Core.pendingPerson(d, id) || {}).data)); }).join(', ') : '') +
+              '</div><button type="button" class="btn sm ghost" data-fixphoto="' + g.id + '">Edit details</button>' +
+              '<button type="button" class="btn sm ' + (leaveOut[g.id] ? 'ghost' : 'danger') + '" data-leave="' + g.id + '">' + (leaveOut[g.id] ? '↩ Put back' : '✕ Leave out') + '</button></div>';
+          }).join('') + '</div>' + (gs.length > 1 ? '<p class="small muted">One not right? Tap "Leave out" under it, then approve the rest.</p>' : '');
       case 'untag': return 'Took their tag off a photo';
       case 'photoinfo':
         var gq = Core.photo(d, x.photoId) || {};
@@ -1067,6 +1074,51 @@
           '<div class="ggrid"><div>' + thumbBox(gm, true) + '</div></div>';
     }
     return esc(s.type);
+  }
+  /* Committee: leave some photos out of a batch and approve the rest. It is only a mark on this phone (tap again to put
+     one back) until Approve is tapped; then the left-out ones are taken off first, so they are never shown. */
+  var leaveOut = {};
+  function pendingIn(s) { return s && s.type === 'photos' ? (S.admin.photos || []).filter(function (g) { return s.data.ids.indexOf(g.id) >= 0 && g.status === 'pending'; }) : []; }
+  function wireLeaveOut(el) {
+    function label(id) {
+      var b = $('[data-approve="' + id + '"],[data-capprove="' + id + '"]', el), s = S.admin.subs.filter(function (x) { return x.id === id; })[0];
+      if (!b || !s || s.type !== 'photos') return;
+      var all = pendingIn(s), n = all.filter(function (g) { return !leaveOut[g.id]; }).length;
+      b.textContent = n < all.length ? '✔ Approve ' + n + ' of ' + all.length : '✔ Approve all';
+    }
+    S.admin.subs.forEach(function (s) { if (s.status === 'pending' && s.type === 'photos') label(s.id); });
+    $$('[data-leave]', el).forEach(function (b) {
+      b.onclick = function () {
+        var id = b.dataset.leave, out = !leaveOut[id];
+        if (out) leaveOut[id] = true; else delete leaveOut[id];
+        b.closest('.gpick').classList.toggle('out', out);
+        b.textContent = out ? '↩ Put back' : '✕ Leave out';
+        b.classList.toggle('danger', !out); b.classList.toggle('ghost', out);
+        S.admin.subs.forEach(function (s) { if (s.type === 'photos' && s.data.ids.indexOf(id) >= 0) label(s.id); });
+      };
+    });
+  }
+  // Takes the left-out photos off these items. Returns how many, or -1 if it had to stop (then nothing should be approved).
+  async function dropLeftOut(subs) {
+    var ids = [], none = false;
+    subs.forEach(function (s) {
+      var all = pendingIn(s), out = all.filter(function (g) { return leaveOut[g.id]; });
+      if (all.length && out.length === all.length) none = true;
+      ids = ids.concat(out.map(function (g) { return g.id; }));
+    });
+    if (none) { toast('That leaves no photos in the batch. Tap Reject instead.', 5000); return -1; }
+    for (var i = 0; i < ids.length; i++) {
+      toast('Leaving out ' + (i + 1) + ' of ' + ids.length + '…', 60000);
+      if (!await adminCall({ action: 'removePhoto', id: ids[i] })) return -1;
+      delete leaveOut[ids[i]];
+    }
+    return ids.length;
+  }
+  async function approveSub(id) {
+    var s = S.admin.subs.filter(function (x) { return x.id === id; })[0], out = s ? await dropLeftOut([s]) : 0;
+    if (out < 0) return false;
+    if (!await adminCall({ action: 'approve', id: id })) return false;
+    toast(out ? 'Approved. ' + out + ' left out.' : 'Approved'); return true;
   }
   function adminPage(v) {
     if (!S.adminPin) {
@@ -1115,10 +1167,11 @@
     if ($('#approveall')) $('#approveall').onclick = async function () {
       if (!confirm('Approve all ' + easy + '? Anything with a red warning stays for you to check.')) return;
       this.disabled = true;
+      if (await dropLeftOut(pending) < 0) { this.disabled = false; return; }
       var r = await adminCall({ action: 'approveAll' });
       if (r) { toast('Approved ' + (r.result || 0)); render(); } else this.disabled = false;
     };
-    $$('[data-approve]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await adminCall({ action: 'approve', id: b.dataset.approve })) { toast('Approved'); render(); } else b.disabled = false; }; });
+    $$('[data-approve]', t).forEach(function (b) { b.onclick = async function () { b.disabled = true; if (await approveSub(b.dataset.approve)) render(); else b.disabled = false; }; });
     $$('[data-reject]', t).forEach(function (b) {
       b.onclick = async function () {
         var reason = '';
@@ -1126,7 +1179,7 @@
         b.disabled = true; if (await adminCall({ action: 'reject', id: b.dataset.reject, reason: reason })) { toast('Done'); render(); } else b.disabled = false;
       };
     });
-    wireFixPhotos(t); loadFiles(t);
+    wireFixPhotos(t); wireLeaveOut(t); loadFiles(t);
   }
   function adminPeople(t, d) {
     t.innerHTML = '<input id="aq" type="search" placeholder="Search people"><div class="card" id="alist" style="margin-top:10px"></div>';
@@ -1389,7 +1442,7 @@
         if (!g.shareId && g.byId === me && myShares().length) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gprivate">🔒 Move to a private album</button></p>';
         return '';
       })() +
-      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: fix details</button><button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
+      (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: edit details</button><button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
       '</div>';
     loadFiles(v).then(function () {
       var img = $('#gimg'); if (!img || !g.fileId) return;
@@ -1776,7 +1829,7 @@
   }
   function editPhoto(id) {
     var d = S.admin, g = Core.photo(d, id); if (!g) return;
-    var box = modal('<h2>Fix details</h2>' + thumbBox(g, true) +
+    var box = modal('<h2>Edit details</h2>' + thumbBox(g, true) +
       '<label>Caption</label><input id="p-cap" type="text" value="' + esc(g.caption || g.name || '') + '">' +
       '<label>When</label>' + yearPickers(g.year) +
       '<label>Album</label><select id="p-alb"><option value="">None</option>' + Core.ALBUMS.map(function (a) { return '<option' + (g.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select>' +
