@@ -257,3 +257,22 @@ fieldset.fs-subj legend { color: #1d5fa3; } fieldset.fs-sen legend { color: #1f7
 .gpick .btn { display: block; width: 100%; margin: 6px 0 0; padding-left: 4px; padding-right: 4px; }
 .gpick.out .gthumb { opacity: .3; }
 .gpick.out div.small { opacity: .5; }
+
+/* Members list and numbers on the Join page */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.stat { text-align: center; background: var(--sky-soft); border-radius: 12px; padding: 10px 4px; }
+.stat b { display: block; font-size: 2.3rem; line-height: 1.1; color: var(--navy); }
+.stat span { font-size: .82rem; }
+.stat.good b { color: var(--green); } .stat.warn b { color: var(--amber); } .stat.bad b { color: var(--red); }
+.goal { margin-top: 14px; }
+.bar { height: 18px; background: var(--sky-soft); border: 1px solid var(--sky-line); border-radius: 99px; overflow: hidden; margin: 6px 0; }
+.bar i { display: block; height: 100%; min-width: 8px; background: var(--blue); }
+.mems { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
+.mem { border: 0; background: none; font: inherit; font-size: .92rem; text-align: left; color: #111; padding: 7px 2px; min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
+.mem.owes, .owes { color: var(--red); }
+#mlist summary { cursor: pointer; min-height: 32px; }
+#m-hits .mem { min-height: 44px; }
+.mstat { border: 1px solid var(--sky-line); border-left: 6px solid var(--sky-line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
+.mstat p { margin: 6px 0; }
+.mstat.good { border-left-color: var(--green); } .mstat.bad { border-left-color: var(--red); }
