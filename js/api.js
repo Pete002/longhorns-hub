@@ -85,7 +85,8 @@ var Api = (function () {
   }
   var demoFiles = {};
   function demoThumbs() { try { return JSON.parse(localStorage.getItem('lh-demo-thumbs')) || {}; } catch (e) { return {}; } }
-  function viewOf(st, admin, who) { var v = Core.view(st, admin, who); v.donors = DEMO_DONORS; v.members = DEMO_MEMBERS; return v; }
+  function viewOf(st, admin, who) { var v = Core.view(st, admin, who); v.donors = DEMO_DONORS; v.members = DEMO_MEMBERS; return Core.addLikes(v, demoLikes()); }
+  function demoLikes() { try { return JSON.parse(localStorage.getItem('lh-demo-likes')) || {}; } catch (e) { return {}; } }
 
   /* Personal PINs in demo mode: kept in this browser (lightly scrambled, made-up data only).
      The real ones are kept scrambled by the server (backend/Code.gs). */
@@ -121,6 +122,11 @@ var Api = (function () {
       var dd = demoDocs().filter(function (x) { return x.id === req.id; })[0];
       if (!dd) return { ok: false, error: 'That document is not in the archive' };
       res.file = demoPdf(dd.title); return res;
+    }
+    if (req.action === 'like') {
+      var rows = demoLikes(); res.likes = {};
+      Core.setLikes(rows, st, who, req.phone, req.likes).forEach(function (id) { res.likes[id] = rows[id].length; });
+      localStorage.setItem('lh-demo-likes', JSON.stringify(rows)); return res;
     }
     if (req.action === 'checkpin') return { ok: true, result: demoCheck(req.pid, req.ppin) };
     if (req.action === 'setpin') {
@@ -303,5 +309,5 @@ var Api = (function () {
   return { call: call, isDemo: isDemo, doc: doc, queue: queue, flush: flush, outbox: outbox,
     queuePhotos: queuePhotos, countPhotos: countPhotos, photosWaiting: function () { return photoWaiting; }, files: files,
     verified: verified, setVerified: setVerified,
-    resetDemo: function () { localStorage.removeItem(DEMO_KEY); localStorage.removeItem(PIN_KEY); localStorage.removeItem(VER_KEY); } };
+    resetDemo: function () { ['lh-demo-likes', 'lh-likes', 'lh-likes-wait'].forEach(function (k) { localStorage.removeItem(k); }); localStorage.removeItem(DEMO_KEY); localStorage.removeItem(PIN_KEY); localStorage.removeItem(VER_KEY); } };
 })();

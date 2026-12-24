@@ -724,6 +724,21 @@ var Core = (function () {
     return copy;
   }
 
+  /* ---------- likes ----------
+     Kept apart from the photos: rows = { photoId: [phone, ...] }, one like per phone. Only the number ever reaches the app.
+     wants = { photoId: true (like) or false (take it back) }. Photos this person can't see are skipped. Gives back the ids it dealt with. */
+  function setLikes(rows, st, who, phone, wants) {
+    phone = String(phone || '');
+    if (!/^h_[a-z0-9]{8,30}$/.test(phone)) throw new Error('That like did not come through properly');
+    return Object.keys(wants || {}).slice(0, 50).filter(function (id) {
+      var g = photo(st, id); if (!g || g.status !== 'approved' || !canSee(st, g, who)) return false;
+      var list = (Object.prototype.hasOwnProperty.call(rows, id) ? rows[id] : []).filter(function (x) { return x !== phone; });
+      if (wants[id] === true && list.length < 3000) list.push(phone);
+      rows[id] = list; return true;
+    });
+  }
+  function addLikes(v, rows) { (v.photos || []).forEach(function (g) { var l = rows[g.id]; if (l && l.length) g.likes = l.length; else delete g.likes; }); return v; }
+
   /* Documents: PDFs in Drive, one folder per section. The file name says what each one is:
      2016_Longhorns_Newsletter_No3.pdf, 1991-08-03_Longhorns_Foundation-Meeting_Minutes.pdf */
   function docFrom(id, section, file) {
@@ -737,7 +752,7 @@ var Core = (function () {
   }
 
   return {
-    docFrom: docFrom,
+    docFrom: docFrom, setLikes: setLikes, addLikes: addLikes,
     uid: uid, empty: empty, norm: norm, similar: similar, nicks: nicks, person: person, link: link, seniorLink: seniorLink,
     fresherLinks: fresherLinks, displayName: displayName, nameOf: nameOf, pendingPerson: pendingPerson, isBelow: isBelow, countBelow: countBelow,
     clean: clean, addSubs: addSubs, flags: flags, approve: approve, reject: reject, adminAction: adminAction, view: view, members: members,

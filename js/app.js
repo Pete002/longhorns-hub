@@ -116,6 +116,7 @@
   }
   var flushing = false;
   async function flush() {
+    sendLikes();
     if (flushing) return; // one send at a time
     await Api.countPhotos();
     await pendingPin(); // a PIN picked in a form goes first, so the form's changes count as theirs
@@ -1519,11 +1520,76 @@
   var DECADES = ['1950s', '1960s', '1970s', '1980s', '1990s', '2000s', '2010s', '2020s'];
   function photos() { return (st().photos || []).slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); }); }
   function photosOf(pid) { return photos().filter(function (g) { return (g.tags || []).indexOf(pid) >= 0; }); }
+  /* Likes: one per phone, tap again to take it back. 'lh-likes' = what the server has from this phone,
+     'lh-likes-wait' = taps still to send (so liking works with no signal). The server only ever tells us the number. */
+  function liked(id) { var w = store.get('lh-likes-wait', {}); return id in w ? w[id] : !!store.get('lh-likes', {})[id]; }
+  function likesOf(g) { return Math.max(0, (g.likes || 0) + (liked(g.id) ? 1 : 0) - (store.get('lh-likes', {})[g.id] ? 1 : 0)); }
+  function likeBtn(g) { return '<button type="button" class="likebtn" data-like="' + esc(g.id) + '">' + ic('heart') + ' <span></span></button>'; }
+  function paintLikes(el) {
+    $$('[data-like]', el).forEach(function (b) {
+      var g = Core.photo(st(), b.dataset.like); if (!g) return;
+      var n = likesOf(g), on = liked(g.id);
+      b.setAttribute('aria-pressed', on ? 'true' : 'false');
+      $('span', b).textContent = n ? n + ' like' + (n > 1 ? 's' : '') : 'Like';
+      b.setAttribute('aria-label', (on ? 'You like this. ' : 'Like this. ') + n + ' like' + (n === 1 ? '' : 's'));
+    });
+    $$('[data-likes]', el).forEach(function (b) {
+      var g = Core.photo(st(), b.dataset.likes), n = g ? likesOf(g) : 0;
+      b.hidden = !n; $('b', b).textContent = n; b.title = n + ' like' + (n === 1 ? '' : 's');
+    });
+  }
+  function byLikes(list) { return list.map(function (g) { return { g: g, n: likesOf(g) }; }).filter(function (x) { return x.n; }).sort(function (a, b) { return b.n - a.n; }).map(function (x) { return x.g; }); }
+  // The most liked, at the top of the archive (public photos only)
+  function drawFavs() {
+    var box = $('#favs'); if (!box) return;
+    var top = byLikes(photos().filter(function (g) { return !g.shareId; }));
+    var key = top.slice(0, 6).map(function (g) { return g.id; }).join() + '|' + top.length;
+    if (box.dataset.key === key) return;
+    box.dataset.key = key;
+    box.innerHTML = '<h2 style="margin-top:0">' + ic('heart') + ' Favourites</h2>' + (top.length
+      ? '<p class="small muted">The most liked photos. Tap the heart on any photo to add yours.</p><div class="ggrid">' + top.slice(0, 6).map(function (g) { return thumbBox(g); }).join('') + '</div>' +
+        (top.length > 6 ? '<a class="btn sm ghost" href="#/gallery?top=1">See all ' + top.length + ' liked photos</a>' : '')
+      : '<p class="small muted" style="margin-bottom:0">Open a photo and tap the heart if you like it. The most liked ones show up here.</p>');
+    paintLikes(box); loadFiles(box);
+  }
+  function likePhone() { var h = store.get('lh-phone', ''); if (!h) { h = Core.uid('h').replace(/^h_/, 'h_' + Math.random().toString(36).slice(2, 8)); store.set('lh-phone', h); } return h; }
+  var likeTimer, likeSending = false;
+  function toggleLike(id) {
+    var w = store.get('lh-likes-wait', {}); w[id] = !liked(id); store.set('lh-likes-wait', w);
+    paintLikes(document); drawFavs();
+    clearTimeout(likeTimer); likeTimer = setTimeout(sendLikes, 800); // a few quick taps go up together
+  }
+  async function sendLikes() {
+    var w = store.get('lh-likes-wait', {}), ids = Object.keys(w).slice(0, 50), sent = {};
+    if (likeSending || !ids.length || !S.pin || !navigator.onLine) return;
+    likeSending = true; ids.forEach(function (id) { sent[id] = w[id]; });
+    var ok = false;
+    try {
+      var res = await Api.call({ action: 'like', pin: S.pin, phone: likePhone(), likes: sent });
+      if (res && res.ok && res.likes) {
+        ok = true;
+        var now = store.get('lh-likes-wait', {}), mine = store.get('lh-likes', {});
+        ids.forEach(function (id) {
+          if (now[id] === sent[id]) delete now[id]; // unless it was tapped again meanwhile
+          if (sent[id] && id in res.likes) mine[id] = 1; else delete mine[id];
+          var g = Core.photo(st(), id); if (g && id in res.likes) g.likes = res.likes[id];
+        });
+        store.set('lh-likes-wait', now); store.set('lh-likes', mine); store.set('lh-cache', S.data);
+        paintLikes(document); drawFavs();
+      }
+    } catch (e) { /* no signal: they stay on the phone and go next time */ }
+    likeSending = false;
+    if (ok && Object.keys(store.get('lh-likes-wait', {})).length) sendLikes();
+  }
+  document.addEventListener('click', function (e) {
+    var b = e.target.closest && e.target.closest('[data-like]'); if (b) toggleLike(b.dataset.like);
+  });
   function thumbBox(g, noLink) {
     var inner = g.thumbId ? '<img data-file="' + esc(g.thumbId) + '" alt="">' : '<span class="gicon">' + ic(g.kind === 'pdf' ? 'paper' : g.kind === 'video' ? 'film' : 'camera') + '<small>' + esc(g.caption || g.name || '') + '</small></span>';
-    return noLink ? '<span class="gthumb">' + inner + '</span>' : '<a class="gthumb" href="#/photo/' + esc(g.id) + '">' + inner + '</a>';
+    return noLink ? '<span class="gthumb">' + inner + '</span>' : '<a class="gthumb" href="#/photo/' + esc(g.id) + '">' + inner + '<span class="glikes" data-likes="' + esc(g.id) + '" hidden>' + ic('heart') + '<b></b></span></a>';
   }
   async function loadFiles(el) {
+    paintLikes(el);
     var imgs = $$('img[data-file]', el).filter(function (i) { return !i.src; });
     if (!imgs.length) return;
     // A dozen at a time, three lots at once, so pictures appear as they arrive
@@ -1613,8 +1679,10 @@
     var sh = r.q.share ? Core.share(st(), r.q.share) : null;
     if (r.q.share && !sh) { v.innerHTML = '<p class="empty">That private album is not open on this phone. <a href="#/gallery">Back to the archive</a></p>'; return; }
     // The main archive shows public photos; each private album shows its own
+    var top = !!r.q.top && !sh; // "See all liked photos"
     var who = r.q.who ? P(r.q.who) : null; // "See all" of one person's photos includes the private ones you can see
     var all = photos().filter(function (g) { return sh ? g.shareId === sh.id : (who || !g.shareId); });
+    if (top) all = byLikes(all);
     var nSec = all.filter(function (g) { return (g.suggestions || []).length; }).length;
     v.innerHTML = (sh
       ? '<p><a href="#/gallery">← The archive</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">' + ic('lock') + ' ' + esc(sh.name) + '</h1>' + (sh.inbox ? '' : '<a class="btn sm" href="#/upload?share=' + esc(sh.id) + '">' + ic('send') + ' Add photos</a>') + '</div>' +
@@ -1623,13 +1691,15 @@
         '<p class="small">Private album made by <b>' + esc(Core.nameOf(st(), sh.ownerId)) + '</b>. Only these people can see it: ' +
         [sh.ownerId].concat(sh.members || []).map(function (id) { return esc(shortName(P(id))); }).join(', ') + ' (and the committee).</p>' +
         (sh.ownerId === verifiedId() ? '<button class="btn sm ghost" id="shedit">Change name or who can see it</button>' : ''))
+      : top ? '<p><a href="#/gallery">← The archive</a></p><h1 style="margin:0">' + ic('heart') + ' Favourites</h1><p class="muted small">Every photo with a like, most liked first.</p>'
       : '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">' + ic('send') + ' Share photos</a></div>' +
-        '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' + sharesBox()) +
+        '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' + (who ? '' : '<div class="card" id="favs"></div>') + sharesBox()) +
       '<input id="gq" type="search" placeholder="Search a name or nickname" value="' + esc(who ? shortName(who) : '') + '">' +
       '<div class="row" style="margin:8px 0"><select id="gdec"><option value="">Any decade</option>' + DECADES.map(function (d) { return '<option' + (r.q.decade === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
       '<select id="galb"><option value="">Any album</option>' + Core.ALBUMS.map(function (a) { return '<option' + (r.q.album === a ? ' selected' : '') + '>' + esc(a) + '</option>'; }).join('') + '</select></div>' +
       (nSec ? '<label class="check"><input type="checkbox" id="gsec"' + (r.q.second ? ' checked' : '') + '> Needs a second opinion (' + nSec + ')</label>' : '') +
       '<div id="gcount" class="small muted"></div><div class="ggrid big" id="ggrid"></div><button class="btn ghost" id="gmore" style="width:100%;margin:12px 0" hidden></button>';
+    drawFavs();
     var whoId = who ? who.id : '';
     function draw() {
       var q = $('#gq').value.trim(), dec = $('#gdec').value, alb = $('#galb').value, ids = null, sec = $('#gsec') && $('#gsec').checked;
@@ -1645,7 +1715,7 @@
       $('#gcount').textContent = list.length + ' of ' + all.length;
       S.gOrder = list.map(function (g) { return g.id; }); // swiping on a photo follows what is shown here
       // 60 at a time. Coming back from a photo keeps as many as were showing.
-      var key = [r.q.share, whoId, q, dec, alb, sec].join('|'), STEP = 60;
+      var key = [r.q.share, top, whoId, q, dec, alb, sec].join('|'), STEP = 60;
       if (S.gKey !== key) { S.gKey = key; S.gShown = STEP; }
       function more() {
         var b = $('#gmore'), left = list.length - S.gShown;
@@ -1657,7 +1727,7 @@
       }
       more();
       $('#ggrid').innerHTML = list.length ? list.slice(0, S.gShown).map(function (g) { return thumbBox(g); }).join('') :
-        '<p class="empty">' + (all.length ? 'Nothing matches that.' : sh && sh.inbox ? 'Nothing here any more.' : sh ? 'No photos in this album yet. <a href="#/upload?share=' + esc(sh.id) + '">Add some</a>.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
+        '<p class="empty">' + (all.length ? 'Nothing matches that.' : top ? 'No likes yet. Open a photo and tap the heart.' : sh && sh.inbox ? 'Nothing here any more.' : sh ? 'No photos in this album yet. <a href="#/upload?share=' + esc(sh.id) + '">Add some</a>.' : 'Nothing in the archive yet. Be the first: <a href="#/upload">share some photos</a>.') + '</p>';
       loadFiles($('#ggrid'));
     }
     $('#gq').oninput = draw; $('#gdec').onchange = draw; $('#galb').onchange = draw; if ($('#gsec')) $('#gsec').onchange = draw; draw();
@@ -1678,7 +1748,7 @@
     el.innerHTML = '<div class="pv-top"><span id="pvn"></span><button id="pvx" aria-label="Close photo">✕</button></div>' +
       '<div class="pv-stage" id="pvs"><img id="pvi" alt="" draggable="false"></div>' +
       '<button class="garrow prev" id="pvp" aria-label="Previous photo">‹</button><button class="garrow next" id="pvf" aria-label="Next photo">›</button>' +
-      '<div class="pv-foot"><div id="pvc"></div><div id="pvm" class="small"></div><button class="btn sm ghost" id="pvd">Names and details</button></div>';
+      '<div class="pv-foot"><div id="pvc"></div><div id="pvm" class="small"></div><div class="pv-btns"><span id="pvl"></span><button class="btn sm ghost" id="pvd">Names and details</button></div></div>';
     document.body.appendChild(el); document.documentElement.classList.add('pv-open');
     history.pushState({ pv: 1 }, '');
     $('#pvx').onclick = closeViewer;
@@ -1705,6 +1775,7 @@
     pv.s = 1; pv.x = pv.y = 0; pvPlace();
     $('#pvn').textContent = pv.ids.length > 1 ? (pv.at + 1) + ' of ' + pv.ids.length : '';
     $('#pvc').textContent = [g.caption || g.name || '', g.year || ''].filter(Boolean).join(' · ');
+    if ($('#pvl').dataset.id !== id) { $('#pvl').dataset.id = id; $('#pvl').innerHTML = likeBtn(g); } paintLikes($('#pvl'));
     $('#pvp').hidden = !pv.at; $('#pvf').hidden = pv.at >= pv.ids.length - 1;
     img.removeAttribute('src'); $('#pvm').textContent = 'Loading…';
     function here() { return pv && pv.ids[pv.at] === id; }
@@ -1805,6 +1876,7 @@
       (g.kind === 'photo' ? '<button type="button" class="gopen" id="gopen" aria-label="See the photo full screen"><img id="gimg" data-file="' + esc(g.thumbId) + '" alt=""><span>Tap to enlarge</span></button>' : '<div class="gicon big">' + ic(g.kind === 'pdf' ? 'paper' : 'film') + '</div>') +
       (prevId ? '<button class="garrow prev" id="gprev" aria-label="Previous photo">‹</button>' : '') +
       (nextId ? '<button class="garrow next" id="gnext" aria-label="Next photo">›</button>' : '') + '</div>' +
+      '<p style="margin:10px 0 0">' + likeBtn(g) + '</p>' +
       '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
       '<div class="small muted">' + [yearText(g.year), esc(g.album || '')].filter(Boolean).join(' · ') + '</div>' +
       (g.shareId ? '<p>' + shareBadge(g) + ' <span class="small muted">Private: only the people in this album see it.</span></p>' : '') +
