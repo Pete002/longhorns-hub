@@ -207,7 +207,7 @@
       tile('#/add', 'add', 'Add to the tree', 'You, your senior, your freshers') +
       '</div><h2 class="sec">Club history</h2><div class="grid2">' +
       tile('#/gallery', 'camera', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
-      tile('#/docs', 'paper', 'Documents', 'Old newsletters, back to 2005') +
+      tile('#/docs', 'paper', 'Documents', 'Newsletters, minutes and club history') +
       '</div><h2 class="sec">Get involved</h2><div class="grid2">' +
       tile('#/join', 'members', 'Members and joining', d.members ? d.members.paid + ' paid up for ' + d.members.year + '. Are you?' : '$30 for the year') +
       tile('#/support', 'heart', 'Donate', 'Longhorns and Juniors') +
