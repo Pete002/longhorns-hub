@@ -17,6 +17,25 @@
   };
 
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  /* Line icons (one style throughout, drawn here so they work offline) */
+  var ICONS = {
+    tree: '<circle cx="12" cy="4.5" r="2.5"/><circle cx="5" cy="19.5" r="2.5"/><circle cx="19" cy="19.5" r="2.5"/><path d="M12 7v5M5 17v-2.5a2.5 2.5 0 0 1 2.5-2.5h9a2.5 2.5 0 0 1 2.5 2.5V17"/>',
+    add: '<circle cx="12" cy="12" r="9"/><path d="M12 8v8M8 12h8"/>',
+    heart: '<path d="M12 20.5S3.5 15.6 3.5 9.4A4.6 4.6 0 0 1 12 7a4.6 4.6 0 0 1 8.500 2.400C20.500 15.600 12 20.500 12 20.500z"/>',
+    members: '<circle cx="9" cy="8" r="3.500"/><path d="M2.500 20c0-3.600 2.900-6 6.500-6s6.500 2.400 6.500 6M16 4.900a3.500 3.500 0 0 1 0 6.200M18 14.500c2.100.800 3.500 2.700 3.500 5.500"/>',
+    camera: '<path d="M4 7.500h3.500L9.500 5h5l2 2.500H20a1.500 1.500 0 0 1 1.500 1.500v9a1.500 1.500 0 0 1-1.500 1.500H4A1.500 1.500 0 0 1 2.500 18V9A1.500 1.500 0 0 1 4 7.500z"/><circle cx="12" cy="13" r="3.500"/>',
+    paper: '<path d="M6 3h8.500L19 7.500V21H6z"/><path d="M14 3v5h5M9 12.500h7M9 16.500h7"/>',
+    film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.200v5.600l5-2.800z"/>',
+    hall: '<path d="M3 9.500 12 4l9 5.500zM5.500 12.500v5M10 12.500v5M14 12.500v5M18.500 12.500v5M3 20.500h18"/>',
+    lock: '<rect x="5" y="10.500" width="14" height="10" rx="2"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/>',
+    key: '<circle cx="8" cy="15.500" r="4.500"/><path d="M11.200 12.300 20 3.500M16 7.500l3 3"/>',
+    search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
+    help: '<circle cx="12" cy="12" r="9"/><path d="M9.500 9.500a2.500 2.500 0 1 1 3.500 2.300c-.700.300-1 .800-1 1.700M12 16.800v.100"/>',
+    send: '<path d="M12 15.500V4M7.500 8 12 3.500 16.500 8M4 15v4.500h16V15"/>',
+    alert: '<path d="M12 3.500 22 20.500H2zM12 10v4.500M12 17.300v.100"/>',
+    tag: '<path d="M3.500 11V3.500H11l9.500 9.500-7.500 7.500z"/><path d="M7.500 7.500v.100"/>'
+  };
+  function ic(name) { return '<svg class="ic" viewBox="0 0 24 24" aria-hidden="true">' + ICONS[name] + '</svg>'; }
   var toastTimer;
   function toast(msg, ms) {
     var t = $('#toast'); t.textContent = msg; t.hidden = false;
@@ -77,7 +96,8 @@
     var c = $('#chip'), n = Api.outbox().reduce(function (t, o) { return t + o.subs.length; }, 0) + Api.photosWaiting();
     var on = navigator.onLine;
     c.className = 'chip' + (on ? '' : ' off');
-    c.textContent = (on ? 'Online' : 'No signal') + (n ? ' · ' + n + ' waiting to send' : '');
+    c.hidden = on && !n; // quiet when all is well
+    c.textContent = [on ? '' : 'No signal', n ? n + ' waiting to send' : ''].filter(Boolean).join(' · ');
   }
 
   /* ---------- talking to the server ---------- */
@@ -153,9 +173,9 @@
 
   /* ---------- PIN screen ---------- */
   function pinScreen(v) {
-    v.innerHTML = '<div class="pin-screen card"><img src="icons/icon-192.png" alt="" style="width:88px;border-radius:18px">' +
+    v.innerHTML = '<div class="pin-screen card"><img class="pin-logo" src="icons/longhorn.png" alt="">' +
       '<h1>Vikings Longhorns Hub</h1><p class="muted">Enter the club PIN to come in.</p>' +
-      '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN">' +
+      '<input id="pin" type="password" inputmode="numeric" autocomplete="off" placeholder="PIN" aria-label="Club PIN">' +
       '<button class="btn block" id="go">Come in</button>' +
       (Api.isDemo ? '<p class="small muted">Demo mode: club PIN ' + CONFIG.demoPins.club + ', admin PIN ' + CONFIG.demoPins.admin + '</p>' : '') +
       '<p class="small muted">Ask a committee member for the PIN.</p></div>';
@@ -176,21 +196,23 @@
 
   /* ---------- Home ---------- */
   function homePage(v) {
-    var d = st(), roots = d.people.filter(function (p) { return !Core.seniorLink(d, p.id); });
+    var d = st();
     v.innerHTML = '<div id="cbanner"></div>' + (S.me ? sentBackCard(S.me.id) : '') +
-      '<div class="card hero"><div class="big70">70 years</div><h1>of Vikings rugby</h1>' +
-      '<p>Find yourself in the <b>Fresher Tree</b>: who your senior was, who your freshers are, and how far back your line goes.</p>' +
-      '<input id="q" type="search" placeholder="Search a name or nickname"></div>' +
+      '<div class="card hero"><div class="hero-top"><h1><span class="big70">70 years</span>of Vikings rugby</h1><img src="icons/longhorn.png" alt=""></div>' +
+      '<div class="hero-find"><label for="q">Find yourself or a mate</label><div class="searchbox">' + ic('search') + '<input id="q" type="search" autocomplete="off" placeholder="Name or nickname"></div>' +
+      '<p class="small muted">See who your senior was, who your freshers are, and how far back your line goes.</p></div></div>' +
       '<div id="results"></div>' +
-      '<div class="grid2">' +
-      tile('#/tree', '🌳', 'The Fresher Tree', d.people.length + ' people, ' + d.links.length + ' links') +
-      tile('#/add', '➕', 'Add to the tree', 'You, your senior, your freshers') +
-      tile('#/join', '🤘', 'Members and joining', d.members ? d.members.paid + ' paid up for ' + d.members.year + '. Are you?' : '$30 for the year') +
-      tile('#/support', '💙', 'Donate', 'Longhorns and Juniors') +
-      tile('#/gallery', '📸', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
-      tile('#/docs', '📰', 'Documents', 'Old newsletters, back to 2005') +
-      tile('', '🏛️', 'Valhalla', 'Club archive and kiosk', SOON.valhalla) +
-      '</div>' + '<a class="btn block ghost" href="#/admin" style="margin-top:12px">🔑 Committee: approvals' + (S.adminPin && d.pending ? ' (' + d.pending + ' waiting)' : '') + '</a>' +
+      '<h2 class="sec">Fresher Tree</h2><div class="grid2">' +
+      tile('#/tree', 'tree', 'See the tree', d.people.length + ' people, ' + d.links.length + ' links') +
+      tile('#/add', 'add', 'Add to the tree', 'You, your senior, your freshers') +
+      '</div><h2 class="sec">Club history</h2><div class="grid2">' +
+      tile('#/gallery', 'camera', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
+      tile('#/docs', 'paper', 'Documents', 'Old newsletters, back to 2005') +
+      '</div><h2 class="sec">Get involved</h2><div class="grid2">' +
+      tile('#/join', 'members', 'Members and joining', d.members ? d.members.paid + ' paid up for ' + d.members.year + '. Are you?' : '$30 for the year') +
+      tile('#/support', 'heart', 'Donate', 'Longhorns and Juniors') +
+      '</div><div class="solo">' + tile('', 'hall', 'Valhalla', 'Club archive and kiosk', SOON.valhalla) +
+      '</div>' + '<a class="btn block ghost" href="#/admin">' + ic('key') + ' Committee: approvals' + (S.adminPin && d.pending ? ' (' + d.pending + ' waiting)' : '') + '</a>' +
       (S.me ? '<p class="small muted">You are set as <b>' + esc(S.me.name) + '</b>. <a href="#/more">Change</a></p>' : '');
     var q = $('#q');
     q.oninput = function () {
@@ -199,7 +221,6 @@
       var hits = d.people.filter(function (p) { return matches(p, t); }).sort(byName).slice(0, 30);
       box.innerHTML = '<div class="card">' + (hits.length ? personList(hits) : '<p class="empty">Nobody by that name yet. <a href="#/add">Add them</a></p>') + '</div>';
     };
-    void roots;
     wireSoon(v);
     committeeBanner($('#cbanner'));
     wireSentBack(v); loadFiles(v);
@@ -210,7 +231,7 @@
   function committeeBanner(box) {
     if (!box || !S.adminPin) return;
     if (!S.admin) {
-      if ((st().pending || 0) > 0) box.innerHTML = '<div class="card cbanner"><b>⚠ ' + st().pending + ' approval' + (st().pending > 1 ? 's' : '') + ' waiting</b> <span class="small muted">Loading…</span></div>';
+      if ((st().pending || 0) > 0) box.innerHTML = '<div class="card cbanner"><b>' + ic('alert') + ' ' + st().pending + ' approval' + (st().pending > 1 ? 's' : '') + ' waiting</b> <span class="small muted">Loading…</span></div>';
       if (!bannerLoading && navigator.onLine) {
         bannerLoading = true;
         adminCall({ action: 'admin' }).then(function (r) { bannerLoading = false; if (r && route().page === 'home') committeeBanner($('#cbanner')); });
@@ -218,10 +239,10 @@
       return;
     }
     var d = S.admin, pending = d.subs.filter(function (s) { return s.status === 'pending'; });
-    var btn = $('#view a[href="#/admin"]'); if (btn) btn.textContent = '🔑 Committee: approvals' + (pending.length ? ' (' + pending.length + ' waiting)' : '');
+    var btn = $('#view a[href="#/admin"]'); if (btn) btn.innerHTML = ic('key') + ' Committee: approvals' + (pending.length ? ' (' + pending.length + ' waiting)' : '');
     if (!pending.length) { box.innerHTML = ''; return; }
     var show = pending.slice(0, 3);
-    box.innerHTML = '<div class="card cbanner"><h2 style="margin:0 0 8px">⚠ ' + pending.length + ' approval' + (pending.length > 1 ? 's' : '') + ' waiting</h2>' +
+    box.innerHTML = '<div class="card cbanner"><h2 style="margin:0 0 8px">' + ic('alert') + ' ' + pending.length + ' approval' + (pending.length > 1 ? 's' : '') + ' waiting</h2>' +
       show.map(function (s) {
         var isDispute = s.type === 'dispute';
         return '<div class="citem"><div>' + describe(d, s) + '</div><div class="small muted">Sent by ' + esc(s.by) + '</div>' +
@@ -245,9 +266,9 @@
   // soon = a short blurb. The tile then gets a yellow "Coming soon" ribbon and shows the blurb on hover (PC) or tap (phone).
   function tile(href, em, title, sub, soon) {
     if (soon) return '<button type="button" class="tile soon" aria-label="' + esc(title) + ', coming soon">' +
-      '<span class="ribbon-clip"><span class="ribbon">Coming soon</span></span><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span>' +
+      '<span class="ribbon-clip"><span class="ribbon">Coming soon</span></span><span class="em">' + ic(em) + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span>' +
       '<span class="soon-blurb"><b>' + esc(title) + '</b>' + esc(soon) + '</span></button>';
-    return '<a class="tile" href="' + href + '"><span class="em">' + em + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span></a>';
+    return '<a class="tile" href="' + href + '"><span class="em">' + ic(em) + '</span><b>' + esc(title) + '</b><span class="small muted">' + esc(sub) + '</span></a>';
   }
   function wireSoon(v) {
     $$('.tile.soon', v).forEach(function (t) {
@@ -296,7 +317,7 @@
       '</tr></thead><tbody>' + cells + '</tbody></table>';
     return '<div class="vboard' + (past ? ' vb-past' : '') + '">' +
       '<div class="vb-head"><span class="vb-vikings">VIKINGS</span><span class="vb-club">RUGBY CLUB</span>' +
-      '<span class="vb-logo"><img src="icons/logo.png" alt=""></span></div>' +
+      '<span class="vb-logo"><img src="icons/crest.png" alt=""></span></div>' +
       '<div class="vb-thanks">' + esc(b.thanks) + '</div>' + grid +
       '<div class="vb-motto">' + esc(b.motto) + '</div>' +
       '<div class="vb-year">' + esc(yearLabel(year)) + '</div></div>';
@@ -346,9 +367,9 @@
     var keen = d.people.filter(function (p) { return p.freshersState === 'open'; }).sort(byName);
     function box(title, help, list) { return list.length ? '<div class="card"><h3>' + title + ' (' + list.length + ')</h3><p class="small muted">' + help + '</p>' + personList(list) + '</div>' : ''; }
     v.innerHTML = '<h1>The Fresher Tree</h1><p class="muted">Each line starts with someone whose senior we don\'t know yet. Tap a name to see their page, or + to open their freshers.</p>' +
-      box('🙋 Looking for a senior', 'No senior yet. Seniors, here\'s your chance.', looking) +
-      box('🤝 Keen to take a fresher', 'Seniors with room for one more.', keen) +
-      box('❓ Orphans: who was their senior?', 'They had a senior but nobody remembers who. Know? Tap them and add it.', orphans) +
+      box('Looking for a senior', 'No senior yet. Seniors, here\'s your chance.', looking) +
+      box('Keen to take a fresher', 'Seniors with room for one more.', keen) +
+      box('Orphans: who was their senior?', 'They had a senior but nobody remembers who. Know? Tap them and add it.', orphans) +
       (roots.length ? roots.map(function (r) {
         return '<div class="card"><h3>' + esc(r.name) + nick(r) + memBadge(r) + ' <span class="small muted">· ' + Core.countBelow(d, r.id) + ' below</span></h3>' +
           '<div class="tree-wrap"><ul class="tree">' + nodeHtml(r.id, null, 0, 3) + '</ul></div></div>';
@@ -599,21 +620,24 @@
     if (later && later.id === p.id && Date.now() - later.at < 14 * 864e5) return;
     pinModal(p, '', function () {});
   }
+  // Ask who is using this phone (someone already in the tree), then carry on
+  function pickMe(then) {
+    var box = modal('<h2>First, who are you?</h2>' + whoBlock() + '<div class="row" style="margin-top:12px"><button class="btn" id="wok">That\'s me</button><button class="btn ghost" id="cancel">Cancel</button></div>' +
+      '<p class="small muted">Not in the tree yet? <a href="#/add" id="wadd">Add yourself first</a>.</p>');
+    var who = wirePicker($('.picker', box), null);
+    $('#cancel').onclick = closeModal; $('#wadd').onclick = closeModal;
+    $('#wok').onclick = function () {
+      var m = who.get(); if (!m) return toast('Pick who you are first');
+      if (m.isNew || !P(m.id)) return toast('You need to be in the tree first. Tap "Add yourself first".', 5000);
+      S.me = m; store.set('lh-me', m); closeModal(); then(m);
+    };
+  }
   // Run then() once this phone has entered the PIN of the person it is set as (picking who they are first if needed)
   function requirePin(why, then) {
     var p = S.me && P(S.me.id);
     if (p && isVerified(p.id)) return then();
     if (p) return pinModal(p, why, function (ok) { if (ok) then(); });
-    var box = modal('<h2>First, who are you?</h2>' + whoBlock() + '<div class="row" style="margin-top:12px"><button class="btn" id="wok">That\'s me</button><button class="btn ghost" id="cancel">Cancel</button></div>' +
-      '<p class="small muted">Not in the tree yet? <a href="#/add">Add yourself first</a>.</p>');
-    var who = wirePicker($('.picker', box), null);
-    $('#cancel').onclick = closeModal;
-    $('#wok').onclick = function () {
-      var m = who.get(); if (!m) return toast('Pick who you are first');
-      if (m.isNew || !P(m.id)) return toast('You need to be in the tree first. Tap "Add yourself first".', 5000);
-      S.me = m; store.set('lh-me', m); closeModal();
-      if (isVerified(m.id)) then(); else pinModal(P(m.id), why, function (ok) { if (ok) then(); });
-    };
+    pickMe(function (m) { if (isVerified(m.id)) then(); else pinModal(P(m.id), why, function (ok) { if (ok) then(); }); });
   }
 
   /* ---------- person picker ---------- */
@@ -740,7 +764,7 @@
       ? '<h1>Fix details: ' + esc(shortName(aboutPerson)) + '</h1><p class="muted">Change what needs changing and tap Send. ' +
         (fixSelf ? 'Changes to your own details go straight in (with your personal PIN).' : 'The committee checks changes to someone else\'s details before they show.') + '</p>'
       : '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. It goes straight into the tree. Only photos wait for the committee.</p>' +
-        '<div class="fs-key small"><span class="fs-dot who"></span>You (sending this) <span class="fs-dot subj"></span>The person it\'s about <span class="fs-dot sen"></span>Senior <span class="fs-dot fre"></span>Freshers</div>') +
+        '<div class="fs-key small"><span><i class="fs-dot who"></i>You (sending this)</span><span><i class="fs-dot subj"></i>The person it\'s about</span><span><i class="fs-dot sen"></i>Senior</span><span><i class="fs-dot fre"></i>Freshers</span></div>') +
       '<fieldset class="fs-who"><legend>You (the one sending this)</legend><label>Who are you?</label>' + pickerHtml('who', 'Start typing your name or nickname') +
       '<p class="small muted">So we can show who added what, for example "Added by Walshy".</p></fieldset>' +
       '<fieldset class="fs-subj"><legend>Who is this about?</legend>' +
@@ -800,7 +824,9 @@
     addFresherRow();
     $('#add-fresher').onclick = addFresherRow;
     // Each heading says whose details it is, by name, so nobody fills in their fresher's details as their own
+    var form = $('#send', v);
     function aboutMode() {
+      if (!form.isConnected || !$('input[name=about]:checked', v)) return; // they have moved to another page
       var other = $('input[name=about]:checked', v).value === 'other';
       $('#about-other').hidden = !other;
       $('#deceased-row').hidden = !other;
@@ -829,7 +855,8 @@
     }
     $$('input[name=about]', v).forEach(function (x) { x.onchange = aboutMode; });
     $$('.pick-input', v).forEach(function (x) { x.addEventListener('input', function () { setTimeout(aboutMode, 0); }); x.addEventListener('blur', function () { setTimeout(aboutMode, 50); }); });
-    v.addEventListener('click', function () { setTimeout(aboutMode, 50); });
+    var onTap = function () { if (!form.isConnected) return v.removeEventListener('click', onTap); setTimeout(aboutMode, 50); };
+    v.addEventListener('click', onTap);
     if (fixSelf) $('input[name=about][value=me]', v).checked = true; // fixing your own page: your contact boxes show too
     aboutMode();
     $('#s-state').onchange = function () { var known = !$('#s-state').value; $('#senior-pick').hidden = !known; if (!known) senior.set(null); };
@@ -913,14 +940,19 @@
       var n = real.length;
       var btn = $('#send'); btn.disabled = true; btn.textContent = 'Sending…'; // one tap is enough
       sendSubs(real, function () {
-        v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
-          (fix ? '<p>Sent. ' + (fixSelf && !photo && isVerified(me.id) ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
+        v.innerHTML = '<div class="card" style="text-align:center">' + doneLogo + '<h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
+          (stillWaiting() ? savedNote : fix ? '<p>Sent. ' + (fixSelf && !photo && isVerified(me.id) ? 'Your own details go straight in.' : 'It shows once the committee has had a look.') + '</p>'
             : '<p>Sent. It shows in the tree straight away' + (photo ? ', and the photo once the committee has had a look' : '') +
               '. If a name looks like someone already in the tree, the committee checks it first.</p>') +
           '<a class="btn block" href="#/add">Add more</a><a class="btn block ghost" href="#/tree">See the tree</a></div>';
       });
     };
   }
+
+  // Shown on "thank you" screens. With no signal nothing has been sent yet, so say that instead of "Sent".
+  var doneLogo = '<img class="done-logo" src="icons/longhorn.png" alt="">';
+  var savedNote = '<p><b>Saved on this phone.</b> It sends by itself when you have signal and the app is open.</p>';
+  function stillWaiting() { return Api.outbox().length > 0; }
 
   /* ---------- Support / Join ---------- */
   function bankBox(b, ref) {
@@ -934,13 +966,13 @@
   }
   function supportPage(v) {
     v.innerHTML = '<h1>Support the club</h1><p class="muted">2027 is the Vikings\' 70th year. Here is how you can help.</p>' +
-      '<a class="card tile" href="#/join" style="display:block"><span class="em">🤘</span><b>Join or renew the Longhorns</b><span class="small muted">$30 for the year, or $50 clears everything</span></a>' +
+      '<a class="card tile" href="#/join" ><span class="em">' + ic('members') + '</span><b>Join or renew the Longhorns</b><span class="small muted">$30 for the year, or $50 clears everything</span></a>' +
       CONFIG.donate.map(function (d) {
         return '<div class="card"' + (d.board ? ' id="juniors"' : '') + '><h2 style="margin-top:0">Donate to ' + esc(d.title) + '</h2><p>' + esc(d.text) + '</p>' +
           (d.board ? juniorsBoard() + '<h3>How to donate</h3>' : '') +
           (d.bank ? bankBox(d.bank, d.reference) : '<p class="note">' + esc(d.todo) + '</p>') + '</div>';
       }).join('') +
-      tile('#/upload', '📸', 'Share old photos and stories', 'The 70th archive');
+      tile('#/upload', 'camera', 'Share old photos and stories', 'The 70th archive');
     wireCopy(v); wireSoon(v); wireBoard(v);
   }
   /* ---------- The members list (red and black, like the newsletter) ----------
@@ -958,7 +990,7 @@
       box(M.paid, 'paid up', 'good') + box(M.due, 'due to renew', 'warn') + box(M.lapsed, 'to win back', 'bad') + '</div>' +
       (M.goal && M.goalYear ? '<div class="goal"><b>' + (M.goalYear === 2027 ? '70th year goal' : M.goalYear + ' goal') + ': ' + M.goal + ' members</b>' +
         '<div class="bar" role="img" aria-label="' + M.goalPaid + ' of ' + M.goal + '"><i style="width:' + pct + '%"></i></div>' +
-        '<div class="small"><b>' + M.goalPaid + '</b> paid for ' + M.goalYear + ' so far. ' + (left ? '<b>' + left + '</b> to go.' : 'We made it! 🤘') + '</div></div>' : '') +
+        '<div class="small"><b>' + M.goalPaid + '</b> paid for ' + M.goalYear + ' so far. ' + (left ? '<b>' + left + '</b> to go.' : 'We made it!') + '</div></div>' : '') +
       (M.updated ? '<p class="small muted" style="margin-bottom:0">From the bank records to ' + esc(M.updated) + '. Updated monthly.</p>' : '') + '</div>';
   }
   function memStatus(m, M) {
@@ -990,7 +1022,7 @@
       if ($('#m-paid', one)) $('#m-paid', one).onclick = function () {
         this.disabled = true; this.textContent = 'Sending…';
         sendSubs([{ type: 'paid', by: S.me ? S.me.name : memName(m), byId: S.me && !S.me.isNew ? S.me.id : '', data: { name: memName(m), amount: $('#m-amt', one).value } }], function () {
-          one.innerHTML = '<div class="mstat good"><b>' + esc(memName(m)) + '</b><p>Thanks! The treasurer has been told. The name turns black after the next bank update.</p></div>';
+          one.innerHTML = '<div class="mstat good"><b>' + esc(memName(m)) + '</b>' + (stillWaiting() ? savedNote : '<p>Thanks! The treasurer has been told. The name turns black after the next bank update.</p>') + '</div>';
         });
       };
     }
@@ -1040,7 +1072,7 @@
       if (S.me && !S.me.isNew && Core.norm(S.me.name) === Core.norm(name)) data.personId = S.me.id;
       $('#j-send').disabled = true; $('#j-send').textContent = 'Sending…';
       sendSubs([{ type: 'join', by: name, byId: data.personId || '', data: data }], function () {
-        v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">🤘</div><h1>Welcome aboard!</h1><p>The treasurer will tick you off once your payment arrives.</p><a class="btn block" href="#/">Home</a></div>';
+        v.innerHTML = '<div class="card" style="text-align:center">' + doneLogo + '<h1>Welcome aboard!</h1>' + (stillWaiting() ? savedNote : '') + '<p>The treasurer will tick you off once your payment arrives.</p><a class="btn block" href="#/">Home</a></div>';
       });
     };
   }
@@ -1050,7 +1082,7 @@
     var n = Api.outbox().reduce(function (t, o) { return t + o.subs.length; }, 0);
     v.innerHTML = '<h1>More</h1>' +
       '<div class="card"><h2 style="margin-top:0">Who you are</h2><p>' + (S.me ? 'Set as <b>' + esc(S.me.name) + '</b>' : 'Not set yet') + '</p>' +
-      (S.me ? '<button class="btn sm ghost" id="forget">Not you? Clear this</button>' : '') + '</div>' +
+      (S.me ? '<button class="btn sm ghost" id="forget">Not you? Clear this</button>' : '<button class="btn sm" id="setme">Set who I am</button>') + '</div>' +
       (function () {
         var p = S.me && P(S.me.id), vid = verifiedId(), vp = vid && P(vid);
         if (!p && !vp) return '';
@@ -1063,7 +1095,7 @@
         return html + '</div>';
       })() +
       '<div class="card"><h2 style="margin-top:0">Coming next</h2>' +
-      '<p>🏛️ <b>Valhalla kiosk</b>: the archive and tree on the clubhouse PC, with a photo slideshow when nobody is using it.</p></div>' +
+      '<p><b>Valhalla kiosk</b>: the archive and tree on the clubhouse PC, with a photo slideshow when nobody is using it.</p></div>' +
       '<div class="card"><h2 style="margin-top:0">Privacy</h2><p class="small">Email and phone numbers are kept only in the Longhorns register (membership forms), never in the tree. ' +
       'Photos are checked by the committee before they show. A private album is seen only by the people in it (and the committee). Anyone can ask to have their details removed from their page.</p></div>' +
       '<div class="card"><h2 style="margin-top:0">This device</h2>' +
@@ -1074,6 +1106,7 @@
       '<a class="btn sm ghost" href="#/admin">Committee admin</a>' +
       '<button class="btn sm ghost" id="logout">Sign out</button>' +
       (Api.isDemo ? '<button class="btn sm danger" id="reset">Reset demo data</button>' : '') + '</div></div>';
+    if ($('#setme')) $('#setme').onclick = function () { pickMe(render); };
     if ($('#forget')) $('#forget').onclick = function () { S.me = null; store.del('lh-me'); Api.setVerified(null); refresh(true); render(); };
     if ($('#pinforget')) $('#pinforget').onclick = function () { Api.setVerified(null); toast('Forgotten on this phone'); refresh(true); render(); };
     if ($('#pinset')) $('#pinset').onclick = function () { pinModal(P(S.me.id), '', function () { render(); }); };
@@ -1219,7 +1252,7 @@
   function sentBackCard(pid) {
     if (!S.me || S.me.id !== pid || (st().sentBackFor || []).indexOf(pid) < 0) return '';
     var sh = isVerified(pid) && inboxOf(pid), n = sh ? photos().filter(function (g) { return g.shareId === sh.id; }) : [];
-    return '<div class="card cbanner"><h2 style="margin:0 0 6px">🔒 ' + (n.length ? n.length + ' photo' + (n.length > 1 ? 's' : '') : 'Photos') + ' sent back to you</h2>' +
+    return '<div class="card cbanner"><h2 style="margin:0 0 6px">' + ic('lock') + ' ' + (n.length ? n.length + ' photo' + (n.length > 1 ? 's' : '') : 'Photos') + ' sent back to you</h2>' +
       '<p class="small">Better suited to a private album than the public archive. Only you and the committee can see ' + (n.length === 1 ? 'it' : 'them') + '. Share with people you pick, or delete.</p>' +
       (n.length ? '<div class="ggrid">' + n.slice(0, 6).map(function (g) { return thumbBox(g); }).join('') + '</div>' : '') +
       '<button class="btn sm" data-sentback="' + pid + '">' + (sh ? 'Open them' : 'Enter my PIN to see them') + '</button></div>';
@@ -1275,7 +1308,7 @@
         (s.flags || []).map(function (f) { return '<span class="flag ' + f.level + '">' + esc(f.text) + '</span>'; }).join('') +
         '<div class="row" style="margin-top:10px"><button class="btn sm good" data-approve="' + s.id + '">' + (s.type === 'photos' ? 'Approve all' : s.type === 'copyreq' || s.type === 'paid' ? 'Done' : isDispute ? 'Agree: take it out' : 'Approve') + '</button>' +
         '<button class="btn sm danger" data-reject="' + s.id + '" data-kind="' + s.type + '">' + (s.type === 'photos' ? 'Reject all' : s.type === 'copyreq' || s.type === 'paid' ? 'Ignore' : isDispute ? 'Keep it' : 'Reject') + '</button></div></div>';
-    }).join('') : '<p class="empty">Nothing waiting. 🍺</p>') +
+    }).join('') : '<p class="empty">Nothing waiting. All done.</p>') +
       (done.length ? '<h2>Recently dealt with</h2><div class="card small">' + done.map(function (s) {
         return '<div style="padding:4px 0;border-bottom:1px solid #EDF3F8">' + (s.status === 'approved' ? '✔' : '✕') + ' ' + describe(d, s).replace(/<div[^>]*>.*?<\/div>/g, '') + ' <span class="muted">(' + esc(s.by) + (s.auto ? ', went straight in' : s.reviewedBy === 'email' ? ', from email' : '') + ')</span></div>';
       }).join('') + '</div>' : '');
@@ -1413,7 +1446,7 @@
     return '<div class="card"><h2 style="margin-top:0">Are we missing anything?</h2>' +
       '<p>Do you have something you can contribute? An old newsletter, a programme, a team list, a letter? We would love a copy.</p>' +
       (gaps.length && gaps.length <= 6 ? '<p><b>Newsletters we are still looking for:</b> ' + gaps.map(esc).join('; ') + '.</p>' : '') +
-      '<a class="btn block" href="#/upload?album=Documents">📤 Send it to the committee here</a>' +
+      '<a class="btn block" href="#/upload?album=Documents">' + ic('send') + ' Send it to the committee here</a>' +
       '<p class="small muted">PDFs or photos of the pages. The committee checks everything before it shows.</p>' +
       '<p>Or email it to the Secretary: <a class="mail" href="mailto:' + esc(mail) + '?subject=' + encodeURIComponent('Something for the Longhorns archive') + '">' + esc(mail) + '</a></p></div>';
   }
@@ -1433,7 +1466,7 @@
                 return '<a href="#/doc/' + esc(d.id) + '" aria-label="' + esc(d.title) + '">' + d.no + '</a>'; }).join('') + '</span></div>';
             }).join('') : '') +
           (other.length ? '<ul class="plist">' + other.map(function (d) {
-            return '<li><a href="#/doc/' + esc(d.id) + '"><span>📄</span><span>' + esc(d.title) + (d.year ? '<br><span class="small muted">' + esc(d.year) + '</span>' : '') + '</span></a></li>'; }).join('') + '</ul>' : '') + '</div>';
+            return '<li><a href="#/doc/' + esc(d.id) + '"><span class="em">' + ic('paper') + '</span><span>' + esc(d.title) + (d.year ? '<br><span class="small muted">' + esc(d.year) + '</span>' : '') + '</span></a></li>'; }).join('') + '</ul>' : '') + '</div>';
       }).join('') +
       (sent.length ? '<div class="card"><h2 style="margin-top:0">Sent in by members</h2><div class="ggrid">' + sent.map(function (g) { return thumbBox(g); }).join('') + '</div></div>' : '') + missingBox();
       loadFiles(v);
@@ -1487,7 +1520,7 @@
   function photos() { return (st().photos || []).slice().sort(function (a, b) { return String(b.createdAt).localeCompare(String(a.createdAt)); }); }
   function photosOf(pid) { return photos().filter(function (g) { return (g.tags || []).indexOf(pid) >= 0; }); }
   function thumbBox(g, noLink) {
-    var inner = g.thumbId ? '<img data-file="' + esc(g.thumbId) + '" alt="">' : '<span class="gicon">' + (g.kind === 'pdf' ? '📄' : g.kind === 'video' ? '🎬' : '📷') + '<small>' + esc(g.caption || g.name || '') + '</small></span>';
+    var inner = g.thumbId ? '<img data-file="' + esc(g.thumbId) + '" alt="">' : '<span class="gicon">' + ic(g.kind === 'pdf' ? 'paper' : g.kind === 'video' ? 'film' : 'camera') + '<small>' + esc(g.caption || g.name || '') + '</small></span>';
     return noLink ? '<span class="gthumb">' + inner + '</span>' : '<a class="gthumb" href="#/photo/' + esc(g.id) + '">' + inner + '</a>';
   }
   async function loadFiles(el) {
@@ -1521,17 +1554,17 @@
   function myShares() { return (st().shares || []).filter(function (s) { return !s.inbox; }).sort(byName); }
   function shareBadge(g) {
     var sh = g.shareId && Core.share(st(), g.shareId);
-    return sh ? '<a class="badge priv" href="#/gallery?share=' + esc(sh.id) + '">🔒 ' + esc(sh.name) + '</a>' : '';
+    return sh ? '<a class="badge priv" href="#/gallery?share=' + esc(sh.id) + '">' + ic('lock') + ' ' + esc(sh.name) + '</a>' : '';
   }
   function sharesBox() {
     var meId = verifiedId(), box = meId && inboxOf(meId), list = myShares();
     if (box && photos().some(function (g) { return g.shareId === box.id; })) list.unshift(box);
-    var html = '<div class="card"><h2 style="margin-top:0">🔒 Private albums</h2>';
+    var html = '<div class="card"><h2 style="margin-top:0">' + ic('lock') + ' Private albums</h2>';
     if (!meId) return html + '<p class="small">Albums shared with just the people you pick. Enter your personal PIN to see yours or make one.</p>' +
       '<button class="btn sm" id="shpin">Enter my PIN</button></div>';
     html += list.length ? '<ul class="plist">' + list.map(function (sh) {
       var n = photos().filter(function (g) { return g.shareId === sh.id; }).length;
-      return '<li><a href="#/gallery?share=' + esc(sh.id) + '"><span class="avatar">🔒</span><span><b>' + esc(sh.name) + '</b><br><span class="small muted">' + n + ' photo' + (n === 1 ? '' : 's') +
+      return '<li><a href="#/gallery?share=' + esc(sh.id) + '"><span class="avatar">' + ic('lock') + '</span><span><b>' + esc(sh.name) + '</b><br><span class="small muted">' + n + ' photo' + (n === 1 ? '' : 's') +
         ' · ' + (sh.inbox ? 'only you' : (1 + (sh.members || []).length) + ((sh.members || []).length ? ' people' : ' person')) + (sh.ownerId === meId ? ' · yours' : ' · made by ' + esc(Core.nameOf(st(), sh.ownerId))) + '</span></span></a></li>';
     }).join('') + '</ul>' : '<p class="small muted">None yet. Make one and pick who can see it.</p>';
     return html + '<button class="btn sm ghost" id="shnew">+ New private album</button></div>';
@@ -1584,13 +1617,13 @@
     var all = photos().filter(function (g) { return sh ? g.shareId === sh.id : (who || !g.shareId); });
     var nSec = all.filter(function (g) { return (g.suggestions || []).length; }).length;
     v.innerHTML = (sh
-      ? '<p><a href="#/gallery">← The archive</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">🔒 ' + esc(sh.name) + '</h1>' + (sh.inbox ? '' : '<a class="btn sm" href="#/upload?share=' + esc(sh.id) + '">📤 Add photos</a>') + '</div>' +
+      ? '<p><a href="#/gallery">← The archive</a></p><div class="row" style="justify-content:space-between"><h1 style="margin:0">' + ic('lock') + ' ' + esc(sh.name) + '</h1>' + (sh.inbox ? '' : '<a class="btn sm" href="#/upload?share=' + esc(sh.id) + '">' + ic('send') + ' Add photos</a>') + '</div>' +
         (sh.inbox ? '<p class="small">The committee sent these back: better suited to a private album than the public archive. Only <b>' + esc(shortName(P(sh.ownerId))) + '</b> and the committee can see them.</p>' +
-          (sh.ownerId === verifiedId() && all.length ? '<div class="row"><button class="btn sm" id="shedit">👥 Share with people I pick</button><button class="btn sm danger" id="shdel">Delete all ' + all.length + '</button></div><p class="small muted">Tap a photo to delete just that one, or move it to another album.</p>' : '') :
+          (sh.ownerId === verifiedId() && all.length ? '<div class="row"><button class="btn sm" id="shedit">' + ic('members') + ' Share with people I pick</button><button class="btn sm danger" id="shdel">Delete all ' + all.length + '</button></div><p class="small muted">Tap a photo to delete just that one, or move it to another album.</p>' : '') :
         '<p class="small">Private album made by <b>' + esc(Core.nameOf(st(), sh.ownerId)) + '</b>. Only these people can see it: ' +
         [sh.ownerId].concat(sh.members || []).map(function (id) { return esc(shortName(P(id))); }).join(', ') + ' (and the committee).</p>' +
         (sh.ownerId === verifiedId() ? '<button class="btn sm ghost" id="shedit">Change name or who can see it</button>' : ''))
-      : '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">📤 Share photos</a></div>' +
+      : '<div class="row" style="justify-content:space-between"><h1 style="margin:0">The 70th archive</h1><a class="btn sm" href="#/upload">' + ic('send') + ' Share photos</a></div>' +
         '<p class="muted small">Old photos, clippings, team sheets and stories from 70 years of Vikings rugby. Tap one to see it big.</p>' + sharesBox()) +
       '<input id="gq" type="search" placeholder="Search a name or nickname" value="' + esc(who ? shortName(who) : '') + '">' +
       '<div class="row" style="margin:8px 0"><select id="gdec"><option value="">Any decade</option>' + DECADES.map(function (d) { return '<option' + (r.q.decade === d ? ' selected' : '') + '>' + d + '</option>'; }).join('') + '</select>' +
@@ -1651,7 +1684,7 @@
     v.innerHTML = '<p class="row" style="justify-content:space-between"><a href="#/gallery">← The archive</a>' +
       (order.length > 1 && at >= 0 ? '<span class="small muted">' + (at + 1) + ' of ' + order.length + (window.matchMedia('(pointer:coarse)').matches ? ' · swipe for more' : '') + '</span>' : '') + '</p>' +
       '<div class="card gbig"><div class="gnav" id="gnav">' +
-      (g.kind === 'photo' ? '<img id="gimg" data-file="' + esc(g.thumbId) + '" alt="">' : '<div class="gicon big">' + (g.kind === 'pdf' ? '📄' : '🎬') + '</div>') +
+      (g.kind === 'photo' ? '<img id="gimg" data-file="' + esc(g.thumbId) + '" alt="">' : '<div class="gicon big">' + ic(g.kind === 'pdf' ? 'paper' : 'film') + '</div>') +
       (prevId ? '<button class="garrow prev" id="gprev" aria-label="Previous photo">‹</button>' : '') +
       (nextId ? '<button class="garrow next" id="gnext" aria-label="Next photo">›</button>' : '') + '</div>' +
       '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
@@ -1666,7 +1699,7 @@
         return '<p><b>' + esc(c.by) + ':</b> ' + esc(c.text).replace(/\n/g, '<br>') + '</p>';
       }).join('') + '</div>' : '') +
       sugBlock(g) +
-      '<button class="btn" id="ginfo" style="width:100%;margin:8px 0">🏷 Tag someone / add info</button>' +
+      '<button class="btn" id="ginfo" style="width:100%;margin:8px 0">' + ic('tag') + ' Tag someone / add info</button>' +
       '<div class="row">' +
       (g.kind === 'photo' ? '<button class="btn" id="gsave">Save to my phone</button>' : '') +
       (g.kind === 'pdf' ? '<button class="btn" id="gsave">Open the PDF</button>' : '') +
@@ -1679,11 +1712,11 @@
         if (!me) return '';
         var others = myShares().filter(function (s) { return s.id !== g.shareId; }).length;
         if (sh && (g.byId === me || sh.ownerId === me)) return '<div class="row" style="margin-top:10px">' +
-          (others ? '<button class="btn sm ghost" id="gprivate">🔒 Move to another private album</button>' : '') +
+          (others ? '<button class="btn sm ghost" id="gprivate">' + ic('lock') + ' Move to another private album</button>' : '') +
           (sh.inbox ? '' : '<button class="btn sm ghost" id="gpublic">Make it public</button>') +
           (g.byId === me ? '<button class="btn sm danger" id="gdelete">Delete my photo</button>' : '') + '</div>' +
           (sh.inbox ? '' : '<p class="small muted">Making it public: the committee checks first.</p>');
-        if (!g.shareId && g.byId === me && myShares().length) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gprivate">🔒 Move to a private album</button></p>';
+        if (!g.shareId && g.byId === me && myShares().length) return '<p style="margin-top:10px"><button class="btn sm ghost" id="gprivate">' + ic('lock') + ' Move to a private album</button></p>';
         return '';
       })() +
       (S.adminPin ? '<div class="row" style="margin-top:10px"><button class="btn sm ghost" id="gfix">Admin: edit details</button>' + (g.shareId || g.credit ? '' : '<button class="btn sm ghost" id="gback">Admin: send back as private</button>') + '<button class="btn sm danger" id="gadel">Admin: remove now</button></div>' : '') +
@@ -1735,7 +1768,7 @@
         $('#cancel').onclick = closeModal;
         var send = function (yes) {
           closeModal();
-          if (!S.me) return toast('Pick who you are first (Home page)');
+          if (!S.me) return pickMe(function () { send(yes); });
           sendSubs([{ type: 'vote', by: S.me.name, byId: S.me.id, data: { photoId: g.id, sugId: sg.id, yes: yes } }], function () { toast(yes ? 'Thanks. Tag agreed.' : 'Thanks. Noted.', 3000); render(); });
         };
         if ($('#tyes')) $('#tyes').onclick = function () { send(true); };
@@ -1744,7 +1777,7 @@
     });
     $$('[data-vote]', v).forEach(function (b) {
       b.onclick = function () {
-        if (!S.me) return toast('Pick who you are first (Home page)');
+        if (!S.me) return pickMe(function () { b.onclick(); });
         var yes = b.dataset.vote === 'yes', sid = b.dataset.sug;
         sendSubs([{ type: 'vote', by: S.me.name, byId: S.me.id, data: { photoId: g.id, sugId: sid, yes: yes } }], function () {
           toast(yes ? 'Thanks. Seconded.' : 'Thanks. Noted.', 3000); render();
@@ -1953,7 +1986,7 @@
     var mine = (st().photoStatus || []).filter(function (g) { return g.byId === me.id; });
     var mineOk = photos().filter(function (g) { return g.byId === me.id; });
     v.innerHTML = '<h1>Share photos</h1>' + sentBackCard(me.id) + '<p class="muted">Old photos, clippings, team sheets, newsletters and stories for the 70th archive. The committee checks everything before it shows.</p>' +
-      '<div class="card"><label for="ufiles" class="btn block">📷 Pick photos or PDFs (up to 20)</label><input id="ufiles" type="file" accept="image/*,application/pdf" multiple hidden>' +
+      '<div class="card"><label for="ufiles" class="btn block">' + ic('camera') + ' Pick photos or PDFs (up to 20)</label><input id="ufiles" type="file" accept="image/*,application/pdf" multiple hidden>' +
       '<div class="row"><input id="uvid" type="url" placeholder="Or paste a video link (YouTube, Facebook…)" style="flex:1"><button class="btn sm ghost" id="uvidadd" type="button">Add</button></div>' +
       '<div id="uitems"></div></div>' +
       '<div class="card"><h2 style="margin-top:0">About this lot</h2>' +
@@ -1970,7 +2003,7 @@
       (mine.length || mineOk.length ? '<div class="card"><h2 style="margin-top:0">My uploads</h2>' +
         (mineOk.length ? '<p>✔ ' + mineOk.length + ' in the archive. <a href="#/gallery">See them</a></p>' : '') +
         mine.slice(-20).reverse().map(function (g) {
-          return '<div class="small" style="padding:4px 0">' + (g.status === 'pending' ? '⏳ Waiting for approval' : g.status === 'rejected' ? '✕ Not approved' + (g.reason ? ': ' + esc(g.reason) : '') : '✕ Removed') +
+          return '<div class="small" style="padding:4px 0">' + (g.status === 'pending' ? 'Waiting for approval' : g.status === 'rejected' ? '✕ Not approved' + (g.reason ? ': ' + esc(g.reason) : '') : '✕ Removed') +
             ' · ' + esc(g.caption || ({ pdf: 'PDF', video: 'Video link' }[g.kind] || 'Photo')) + '</div>';
         }).join('') + '</div>' : '');
     wireSentBack(v); loadFiles(v);
@@ -1979,7 +2012,7 @@
       var box = $('#uitems');
       box.innerHTML = upItems.map(function (it, i) {
         return '<div class="upitem" data-i="' + i + '"><div class="row" style="align-items:flex-start">' +
-          (it.kind === 'photo' ? '<img class="thumb" src="' + it.thumb + '" alt="" style="max-width:110px;margin:0">' : '<span class="gicon">' + (it.kind === 'pdf' ? '📄' : '🎬') + '<small>' + esc(it.name || it.url) + '</small></span>') +
+          (it.kind === 'photo' ? '<img class="thumb" src="' + it.thumb + '" alt="" style="max-width:110px;margin:0">' : '<span class="gicon">' + ic(it.kind === 'pdf' ? 'paper' : 'film') + '<small>' + esc(it.name || it.url) + '</small></span>') +
           '<div style="flex:1;min-width:160px"><input type="text" class="u-cap" placeholder="Caption (optional)" value="' + esc(it.caption || '') + '">' + tagsHtml() + '</div>' +
           '<button type="button" class="btn sm danger" data-del="' + i + '">✕</button></div></div>';
       }).join('') + (upItems.length ? '<p class="small muted">' + upItems.length + ' of 20</p>' : '');
@@ -2064,10 +2097,10 @@
         await Api.queuePhotos({ batch: batch, items: items, sub: { type: 'photos', by: me.name, byId: me.id, data: { batch: batch, ids: items.map(function (x) { return x.id; }), juniorsOk: true } } });
       } catch (e) { btn.disabled = false; btn.textContent = 'Send to the committee'; return toast('Could not save them on this phone: ' + e.message, 6000); }
       upItems = []; updateChip();
-      v.innerHTML = '<div class="card" style="text-align:center"><div style="font-size:3rem">📸</div><h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
+      v.innerHTML = '<div class="card" style="text-align:center">' + doneLogo + '<h1>Thanks, ' + esc(me.name.split(' ')[0]) + '!</h1>' +
         '<p>' + (navigator.onLine ? 'Sending now. ' : 'Saved on this phone. They send when you have signal. ') +
           (shName ? 'They show in your private album "' + esc(shName) + '" once the committee has had a look. Only the people in it will see them.' : 'They show in the archive once the committee has had a look.') + '</p>' +
-        '<p class="small muted">Keep the app open until the top says nothing is waiting to send.</p>' +
+        '<p class="small muted">Keep the app open until "waiting to send" goes from the top of the screen.</p>' +
         '<a class="btn block" href="#/upload">Share more</a><a class="btn block ghost" href="#/gallery">See the archive</a></div>';
       flush();
     };
@@ -2121,7 +2154,7 @@
   function showUpdateBar() {
     if ($('#updbar')) return;
     var b = document.createElement('button');
-    b.id = 'updbar'; b.className = 'updbar'; b.textContent = '✨ New version ready – tap to update';
+    b.id = 'updbar'; b.className = 'updbar'; b.textContent = 'New version ready - tap to update';
     b.onclick = function () { location.reload(); };
     document.body.appendChild(b);
   }

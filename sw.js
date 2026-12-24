@@ -1,10 +1,10 @@
 /* Offline support: keep a copy of the app on the device so it opens with no signal.
    Bump VERSION (and config.js version) whenever files change. List EVERY file the app needs in FILES. */
-const VERSION = 'longhorns-hub-0.11.0';
+const VERSION = 'longhorns-hub-0.12.0';
 const FILES = [
   './', 'index.html', 'styles.css', 'manifest.webmanifest',
   'js/config.js', 'js/core.js', 'js/api.js', 'js/app.js',
-  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/logo.png'
+  'icons/icon-180.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/longhorn.png', 'icons/crest.png'
 ];
 
 self.addEventListener('install', e => {
@@ -25,7 +25,8 @@ self.addEventListener('fetch', e => {
   if (req.method !== 'GET' || new URL(req.url).origin !== location.origin) return;
   e.respondWith(caches.match(req, { ignoreSearch: true }).then(hit => {
     const net = fetch(req).then(res => {
-      if (res && res.ok) caches.open(VERSION).then(c => c.put(req, res.clone()));
+      // copy it straight away: once the page starts reading the answer it can no longer be copied
+      if (res && res.ok) { const copy = res.clone(); e.waitUntil(caches.open(VERSION).then(c => c.put(req, copy)).catch(() => {})); }
       return res;
     }).catch(() => hit);
     return hit || net;
