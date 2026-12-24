@@ -1,6 +1,6 @@
 /* Settings for the Vikings Longhorns Hub. Bump `version` (and VERSION in sw.js) every release. */
 var CONFIG = {
-  version: '0.12.0',
+  version: '0.12.1',
   appName: 'Vikings Longhorns Hub',
   // Google Apps Script web app (Longhorns Hub Backend, in the "Longhorns Hub Data" Sheet). Empty = demo mode with made-up data.
   apiUrl: 'https://script.google.com/macros/s/AKfycbz3ghv3btT3Eatj5qpPa7VtnqNvXxcBZnZfsok8-5fOdR8tTjjBgL0jJQUxEqDKj-jYnQ/exec',

@@ -1666,6 +1666,124 @@
     if ($('#shdel')) $('#shdel').onclick = function () { deletePhotos(all.map(function (g) { return g.id; }), function () { location.hash = '#/gallery'; render(); }); };
   }
 
+  /* Full-screen photo viewer: pinch or double-tap to zoom, drag to look around, swipe for the next one.
+     It sits over the page, and the phone's Back closes it. */
+  var pv = null; // the open viewer: { ids, at, page (opened from the photo's own page), s, x, y (zoom and position) }
+  function openViewer(ids, id, page) {
+    ids = ids.filter(function (x) { var g = Core.photo(st(), x); return g && g.kind === 'photo'; });
+    if (pv || ids.indexOf(id) < 0) return;
+    pv = { ids: ids, at: ids.indexOf(id), page: page, s: 1, x: 0, y: 0, focus: document.activeElement };
+    var el = document.createElement('div');
+    el.id = 'pv'; el.className = 'pv'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-modal', 'true'); el.setAttribute('aria-label', 'Photo');
+    el.innerHTML = '<div class="pv-top"><span id="pvn"></span><button id="pvx" aria-label="Close photo">✕</button></div>' +
+      '<div class="pv-stage" id="pvs"><img id="pvi" alt="" draggable="false"></div>' +
+      '<button class="garrow prev" id="pvp" aria-label="Previous photo">‹</button><button class="garrow next" id="pvf" aria-label="Next photo">›</button>' +
+      '<div class="pv-foot"><div id="pvc"></div><div id="pvm" class="small"></div><button class="btn sm ghost" id="pvd">Names and details</button></div>';
+    document.body.appendChild(el); document.documentElement.classList.add('pv-open');
+    history.pushState({ pv: 1 }, '');
+    $('#pvx').onclick = closeViewer;
+    $('#pvp').onclick = function () { pvStep(-1); }; $('#pvf').onclick = function () { pvStep(1); };
+    $('#pvd').onclick = function () {
+      if (pv.page) return closeViewer();
+      var to = '#/photo/' + pv.ids[pv.at]; dropViewer(); location.replace(to); // Back then goes to the archive
+    };
+    pvGestures($('#pvs')); pvShow(); $('#pvx').focus();
+  }
+  function dropViewer() {
+    var f = pv.focus; pv = null; $('#pv').remove(); document.documentElement.classList.remove('pv-open');
+    if (f && f.isConnected) f.focus({ preventScroll: true });
+  }
+  function closeViewer() { if (pv) history.back(); } // popstate does the closing, same as the phone's Back
+  window.addEventListener('popstate', function () {
+    if (!pv) return;
+    var id = pv.ids[pv.at], page = pv.page; dropViewer();
+    if (page && page !== id) location.replace('#/photo/' + id); // swiped on: show the page of the photo they ended at
+  });
+  function pvStep(n) { if (pv && pv.ids[pv.at + n]) { pv.at += n; pvShow(); } }
+  function pvShow() {
+    var id = pv.ids[pv.at], g = Core.photo(st(), id), img = $('#pvi'), pin = S.adminPin || S.pin;
+    pv.s = 1; pv.x = pv.y = 0; pvPlace();
+    $('#pvn').textContent = pv.ids.length > 1 ? (pv.at + 1) + ' of ' + pv.ids.length : '';
+    $('#pvc').textContent = [g.caption || g.name || '', g.year || ''].filter(Boolean).join(' · ');
+    $('#pvp').hidden = !pv.at; $('#pvf').hidden = pv.at >= pv.ids.length - 1;
+    img.removeAttribute('src'); $('#pvm').textContent = 'Loading…';
+    function here() { return pv && pv.ids[pv.at] === id; }
+    var gotBig = false;
+    if (g.thumbId) Api.files([g.thumbId], pin).then(function (m) { if (here() && !gotBig && m[g.thumbId]) img.src = m[g.thumbId]; }); // small copy straight away
+    (g.fileId ? Api.files([g.fileId], pin) : Promise.resolve({})).then(function (m) {
+      if (!here()) return;
+      if (m[g.fileId]) { gotBig = true; img.src = m[g.fileId]; $('#pvm').textContent = ''; }
+      else $('#pvm').textContent = navigator.onLine ? 'The large copy did not load. Try again in a moment.' : 'No signal, so this is the small copy.';
+    });
+  }
+  function pvPlace() {
+    var st = $('#pvs'), img = $('#pvi'), W = st.clientWidth, H = st.clientHeight, nw = img.naturalWidth || W, nh = img.naturalHeight || H, fit = Math.min(W / nw, H / nh);
+    pv.s = Math.max(1, Math.min(6, pv.s));
+    var mx = Math.max(0, (nw * fit * pv.s - W) / 2), my = Math.max(0, (nh * fit * pv.s - H) / 2); // never drag it off the screen
+    pv.x = Math.max(-mx, Math.min(mx, pv.x)); pv.y = Math.max(-my, Math.min(my, pv.y));
+    img.style.transform = 'translate(' + pv.x + 'px,' + pv.y + 'px) scale(' + pv.s + ')';
+  }
+  // Zoom by k, keeping the point (fx, fy, measured from the middle) under the finger
+  function pvZoom(k, fx, fy) {
+    var s = Math.max(1, Math.min(6, pv.s * k)); k = s / pv.s;
+    pv.x = fx - (fx - pv.x) * k; pv.y = fy - (fy - pv.y) * k; pv.s = s; pvPlace();
+  }
+  function pvGestures(el) {
+    var pts = {}, last = null, start = null, tap = null, pinched = false;
+    function mid() {
+      var a = Object.keys(pts).map(function (k) { return pts[k]; }), r = el.getBoundingClientRect(), b = a[1] || a[0];
+      return { x: (a[0].x + b.x) / 2 - r.left - r.width / 2, y: (a[0].y + b.y) / 2 - r.top - r.height / 2, d: Math.hypot(a[0].x - b.x, a[0].y - b.y), n: a.length };
+    }
+    el.addEventListener('pointerdown', function (e) {
+      if (!Object.keys(pts).length) { pinched = false; start = { x: e.clientX, y: e.clientY }; }
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY }; try { el.setPointerCapture(e.pointerId); } catch (x) {}
+      last = mid(); if (last.n > 1) pinched = true;
+    });
+    el.addEventListener('pointermove', function (e) {
+      if (!pts[e.pointerId] || !pv) return;
+      pts[e.pointerId] = { x: e.clientX, y: e.clientY };
+      var m = mid(); if (last && last.n === m.n) {
+        pv.x += m.x - last.x; pv.y += m.y - last.y;
+        if (m.n > 1 && last.d > 0) pvZoom(m.d / last.d, m.x, m.y); else pvPlace();
+      }
+      last = m;
+    });
+    function up(e) {
+      if (!pts[e.pointerId]) return;
+      delete pts[e.pointerId]; last = Object.keys(pts).length ? mid() : null;
+      if (last || !pv || e.type === 'pointercancel' || pinched) { tap = null; return; }
+      var dx = e.clientX - start.x, dy = e.clientY - start.y;
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) { // a tap: two quick ones zoom in or back out
+        if (tap && Date.now() - tap.t < 350 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 40) {
+          tap = null; var r = el.getBoundingClientRect();
+          pvZoom(pv.s > 1.05 ? 0 : 2.5, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2);
+        } else tap = { t: Date.now(), x: e.clientX, y: e.clientY };
+      } else { tap = null; if (pv.s <= 1.05 && Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(dy) * 1.5) pvStep(dx < 0 ? 1 : -1); }
+    }
+    el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
+    el.addEventListener('wheel', function (e) { e.preventDefault(); var r = el.getBoundingClientRect(); pvZoom(e.deltaY < 0 ? 1.2 : 1 / 1.2, e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2); }, { passive: false });
+    // Without this the browser thinks a fast swipe is still scrolling and ignores the next tap
+    el.addEventListener('touchstart', function (e) { e.preventDefault(); }, { passive: false });
+    ['gesturestart', 'gesturechange'].forEach(function (n) { el.addEventListener(n, function (e) { e.preventDefault(); }); }); // iPhone: zoom the photo, not the whole app
+  }
+  window.addEventListener('resize', function () { if (pv) pvPlace(); });
+  document.addEventListener('keydown', function (e) {
+    if (!pv) return;
+    if (e.key === 'Escape') closeViewer(); else if (e.key === 'ArrowLeft') pvStep(-1); else if (e.key === 'ArrowRight') pvStep(1);
+    else if (e.key === 'Tab') { // stay inside the viewer
+      var b = $$('button', $('#pv')).filter(function (x) { return !x.hidden; }), i = b.indexOf(document.activeElement);
+      b[(i + (e.shiftKey ? -1 : 1) + b.length) % b.length].focus(); e.preventDefault(); return;
+    } else return;
+    e.preventDefault(); e.stopImmediatePropagation();
+  }, true);
+  // Tapping any small photo opens it full screen (PDFs and videos still go to their page)
+  document.addEventListener('click', function (e) {
+    var a = e.target.closest && e.target.closest('a.gthumb'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var id = a.getAttribute('href').replace('#/photo/', ''), g = Core.photo(st(), id); if (!g || g.kind !== 'photo') return;
+    e.preventDefault();
+    openViewer(a.closest('#ggrid') ? S.gOrder : $$('a.gthumb', a.closest('.ggrid') || document).map(function (x) { return x.getAttribute('href').replace('#/photo/', ''); }), id, '');
+  });
+
   /* One photo, large, with who's in it and the buttons */
   function photoPage(v, r) {
     var g = Core.photo(st(), r.id);
@@ -1684,7 +1802,7 @@
     v.innerHTML = '<p class="row" style="justify-content:space-between"><a href="#/gallery">← The archive</a>' +
       (order.length > 1 && at >= 0 ? '<span class="small muted">' + (at + 1) + ' of ' + order.length + (window.matchMedia('(pointer:coarse)').matches ? ' · swipe for more' : '') + '</span>' : '') + '</p>' +
       '<div class="card gbig"><div class="gnav" id="gnav">' +
-      (g.kind === 'photo' ? '<img id="gimg" data-file="' + esc(g.thumbId) + '" alt="">' : '<div class="gicon big">' + ic(g.kind === 'pdf' ? 'paper' : 'film') + '</div>') +
+      (g.kind === 'photo' ? '<button type="button" class="gopen" id="gopen" aria-label="See the photo full screen"><img id="gimg" data-file="' + esc(g.thumbId) + '" alt=""><span>Tap to enlarge</span></button>' : '<div class="gicon big">' + ic(g.kind === 'pdf' ? 'paper' : 'film') + '</div>') +
       (prevId ? '<button class="garrow prev" id="gprev" aria-label="Previous photo">‹</button>' : '') +
       (nextId ? '<button class="garrow next" id="gnext" aria-label="Next photo">›</button>' : '') + '</div>' +
       '<h2>' + esc(g.caption || g.name || (g.kind === 'video' ? 'Video' : 'Photo')) + '</h2>' +
@@ -1725,6 +1843,7 @@
       var img = $('#gimg'); if (!img || !g.fileId) return;
       Api.files([g.fileId], S.adminPin || S.pin).then(function (m) { if (m[g.fileId]) img.src = m[g.fileId]; }); // then the big one
     });
+    if ($('#gopen')) $('#gopen').onclick = function () { openViewer(order, g.id, g.id); };
     if ($('#gsave')) $('#gsave').onclick = async function () {
       var b = this; b.disabled = true; b.textContent = 'Getting it…';
       var m = await Api.files([g.fileId], S.adminPin || S.pin); b.disabled = false; b.textContent = g.kind === 'pdf' ? 'Open the PDF' : 'Save to my phone';

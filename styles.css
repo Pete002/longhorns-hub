@@ -261,6 +261,19 @@ input.pinbox { font-size: 1.4rem; letter-spacing: .4em; max-width: 9em; text-ali
 .tagchip button { border: 0; background: #fff; border-radius: 50%; width: 22px; height: 22px; font-size: .7rem; cursor: pointer; }
 .gcomments { border-left: 3px solid #c9d8ea; padding-left: 10px; margin: 8px 0; } .gcomments p { margin: 4px 0; }
 .gnav { position: relative; }
+.gopen { display: block; position: relative; width: 100%; padding: 0; border: 0; background: none; font: inherit; cursor: zoom-in; }
+.gopen span { position: absolute; right: 8px; bottom: 8px; padding: 4px 10px; border-radius: 99px; background: rgba(11,43,76,.75); color: #fff; font-size: .8rem; font-weight: 600; }
+/* Full-screen photo */
+.pv-open { overflow: hidden; }
+.pv { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: #06121F; color: #fff; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pv-top { display: flex; align-items: center; justify-content: space-between; min-height: 48px; padding: calc(6px + env(safe-area-inset-top)) 10px 6px 16px; position: relative; z-index: 1; background: #06121F; }
+.pv-top button { width: 48px; height: 48px; border: 0; border-radius: 50%; background: rgba(255,255,255,.16); color: #fff; font-size: 1.3rem; cursor: pointer; }
+.pv-stage { flex: 1; min-height: 0; overflow: hidden; touch-action: none; }
+.pv-stage img { display: block; width: 100%; height: 100%; object-fit: contain; will-change: transform; -webkit-touch-callout: none; }
+.pv-stage img:not([src]) { visibility: hidden; }
+.pv-foot { position: relative; z-index: 1; padding: 10px 16px calc(12px + env(safe-area-inset-bottom)); text-align: center; background: #06121F; }
+.pv-foot .btn { margin-top: 8px; }
+.pv :focus-visible { outline-color: #fff; }
 .garrow { position: absolute; top: 50%; transform: translateY(-50%); width: 44px; height: 44px; border-radius: 50%; border: 0; background: rgba(0,0,0,.45); color: #fff; font-size: 30px; line-height: 40px; cursor: pointer; padding: 0; }
 .garrow.prev { left: 8px; } .garrow.next { right: 8px; }
 
