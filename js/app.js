@@ -27,6 +27,7 @@
     paper: '<path d="M6 3h8.500L19 7.500V21H6z"/><path d="M14 3v5h5M9 12.500h7M9 16.500h7"/>',
     film: '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M10 9.200v5.600l5-2.800z"/>',
     hall: '<path d="M3 9.500 12 4l9 5.500zM5.500 12.500v5M10 12.500v5M14 12.500v5M18.500 12.500v5M3 20.500h18"/>',
+    flame: '<path d="M12 3c.6 3.600 5.500 6 5.500 11.200a5.500 5.500 0 0 1-11 0c0-2.200 1-3.700 2.300-5 .3 1.500 1 2.300 1.900 2.700C10.400 8.800 10.600 5.500 12 3z"/>',
     lock: '<rect x="5" y="10.500" width="14" height="10" rx="2"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/>',
     key: '<circle cx="8" cy="15.500" r="4.500"/><path d="M11.200 12.300 20 3.500M16 7.500l3 3"/>',
     search: '<circle cx="11" cy="11" r="6.500"/><path d="m16 16 4.500 4.500"/>',
@@ -165,9 +166,9 @@
     if (!S.pin) { $('#tabs').hidden = true; return pinScreen(v); }
     $('#tabs').hidden = false;
     var r = route();
-    var tab = { home: 'home', p: 'tree', tree: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more', gallery: 'home', photo: 'home', upload: 'home', docs: 'home', doc: 'home' }[r.page] || 'home';
+    var tab = { home: 'home', p: 'tree', tree: 'tree', valhalla: 'tree', add: 'add', support: 'support', join: 'support', more: 'more', admin: 'more', gallery: 'home', photo: 'home', upload: 'home', docs: 'home', doc: 'home' }[r.page] || 'home';
     $$('#tabs a').forEach(function (a) { a.classList.toggle('on', a.dataset.tab === tab); });
-    var pages = { home: homePage, tree: treePage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage, gallery: galleryPage, photo: photoPage, upload: uploadPage, docs: docsPage, doc: docPage };
+    var pages = { home: homePage, tree: treePage, valhalla: valhallaPage, p: personPage, add: addPage, support: supportPage, join: joinPage, more: morePage, admin: adminPage, gallery: galleryPage, photo: photoPage, upload: uploadPage, docs: docsPage, doc: docPage };
     (pages[r.page] || homePage)(v, r);
     window.scrollTo(0, 0);
   }
@@ -209,6 +210,7 @@
       '</div><h2 class="sec">Club history</h2><div class="grid2">' +
       tile('#/gallery', 'camera', 'The 70th archive', (d.photos || []).length + ' photos, clippings and stories') +
       tile('#/docs', 'paper', 'Documents', 'Newsletters, minutes and club history') +
+      '</div><div class="solo">' + tile('#/valhalla', 'flame', 'Gone to Valhalla', 'In Memoriam: the Vikings we remember') +
       '</div><h2 class="sec">Get involved</h2><div class="grid2">' +
       tile('#/join', 'members', 'Members and joining', d.members ? d.members.paid + ' paid up for ' + d.members.year + '. Are you?' : '$30 for the year') +
       tile('#/support', 'heart', 'Donate', 'Longhorns and Juniors') +
@@ -375,8 +377,33 @@
         return '<div class="card"><h3>' + esc(r.name) + nick(r) + memBadge(r) + ' <span class="small muted">· ' + Core.countBelow(d, r.id) + ' below</span></h3>' +
           '<div class="tree-wrap"><ul class="tree">' + nodeHtml(r.id, null, 0, 3) + '</ul></div></div>';
       }).join('') : '<p class="empty">Nothing in the tree yet. <a href="#/add">Be the first</a></p>') +
-      (loose.length ? '<div class="card"><h3>Not connected yet (' + loose.length + ')</h3><p class="small muted">Know their senior or freshers? <a href="#/add">Add them</a>.</p>' + personList(loose) + '</div>' : '');
+      (loose.length ? '<details class="card" id="loose"><summary><b>Not connected yet</b> (' + loose.length + ')</summary><p class="small muted">Know their senior or freshers? <a href="#/add">Add them</a>.</p>' + personList(loose) + '</details>' : '');
     wireToggles(v);
+  }
+
+  /* ---------- Gone to Valhalla (In Memoriam) ----------
+     Everyone marked In Memoriam. What is said about them is their own "a bit about them" text, so it lives in the club's
+     data, never in this code, and anyone can add to it with the usual form (the committee checks it first). */
+  function surname(p) { return String(p.name).replace(/ (Snr|Jnr|Sr|Jr)\.?$/i, '').split(' ').pop(); }
+  function bySurname(a, b) { return surname(a).localeCompare(surname(b)) || byName(a, b); }
+  function valhallaPage(v) {
+    var all = st().people.filter(function (p) { return p.deceased && !p.removed; }).sort(bySurname);
+    var told = all.filter(function (p) { return p.blurb; }), rest = all.filter(function (p) { return !p.blurb; });
+    v.innerHTML = '<div class="card valhead"><h1>Gone to Valhalla</h1><p class="vsub">In Memoriam</p>' +
+      '<p>The Vikings and Longhorns who have gone before us. ' + (all.length ? all.length + ' remembered here.' : '') + '</p></div>' +
+      told.map(function (p) {
+        var n = photosOf(p.id).length;
+        return '<div class="card vcard"><div class="vtop">' + avatar(p, p.photo ? 'lg' : '') + '<div><h2><a href="#/p/' + p.id + '">' + esc(p.name) + '</a></h2>' +
+          (p.nickname ? '<div class="muted">' + nickList(p) + '</div>' : '') + '</div></div><p>' + esc(p.blurb) + '</p>' +
+          '<div class="row">' + (n ? '<a class="btn sm ghost" href="#/gallery?who=' + p.id + '">' + n + ' photo' + (n > 1 ? 's' : '') + '</a>' : '') +
+          '<a class="btn sm ghost" href="#/add?about=' + p.id + '">' + (p.photo ? 'Add to this' : 'Add a photo or words') + '</a></div></div>';
+      }).join('') +
+      (rest.length ? '<div class="card"><h2 style="margin-top:0">Can you tell us about them?</h2><p class="small muted">We remember them too, but we have no words for them yet. Tap a name to add a few, or a photo.</p>' +
+        '<ul class="plist">' + rest.map(function (p) {
+          return '<li><a href="#/add?about=' + p.id + '">' + avatar(p) + '<span>' + esc(p.name) + nick(p) + '</span></a></li>';
+        }).join('') + '</ul></div>' : '') +
+      '<p class="small muted">Someone missing, or something not right? Please tell the committee.</p>';
+    loadFiles(v);
   }
 
   /* ---------- Person page ---------- */
@@ -762,7 +789,7 @@
     // Opened from someone's page: a short "Fix details" screen with what we already have filled in
     var fix = !!aboutPerson, fixSelf = fix && S.me && S.me.id === aboutPerson.id;
     v.innerHTML = (fix
-      ? '<h1>Fix details: ' + esc(shortName(aboutPerson)) + '</h1><p class="muted">Change what needs changing and tap Send. ' +
+      ? '<h1>' + (aboutPerson.deceased ? 'Remembering ' : 'Fix details: ') + esc(aboutPerson.deceased ? aboutPerson.name : shortName(aboutPerson)) + '</h1><p class="muted">' + (aboutPerson.deceased ? 'Add a photo, add to the words, or fix anything that is wrong, then tap Send. ' : 'Change what needs changing and tap Send. ') +
         (fixSelf ? 'Changes to your own details go straight in (with your personal PIN).' : 'The committee checks changes to someone else\'s details before they show.') + '</p>'
       : '<h1>Add to the tree</h1><p class="muted">Fill in what you know and leave the rest blank. It goes straight into the tree. Only photos wait for the committee.</p>' +
         '<div class="fs-key small"><span><i class="fs-dot who"></i>You (sending this)</span><span><i class="fs-dot subj"></i>The person it\'s about</span><span><i class="fs-dot sen"></i>Senior</span><span><i class="fs-dot fre"></i>Freshers</span></div>') +

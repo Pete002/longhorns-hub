@@ -326,7 +326,7 @@ fieldset.fs-subj legend { color: #1d5fa3; } fieldset.fs-sen legend { color: #1f7
 .mems { display: grid; grid-template-columns: 1fr 1fr; gap: 0 10px; }
 .mem { border: 0; background: none; font: inherit; font-size: .92rem; text-align: left; color: #111; padding: 7px 2px; min-width: 0; overflow-wrap: anywhere; cursor: pointer; }
 .mem.owes, .owes { color: var(--red); }
-#mlist summary { cursor: pointer; min-height: 32px; }
+#mlist summary, #loose summary { cursor: pointer; min-height: 32px; }
 #m-hits .mem { min-height: 44px; }
 .mstat { border: 1px solid var(--sky-line); border-left: 6px solid var(--sky-line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
 .mstat p { margin: 6px 0; }
@@ -344,3 +344,11 @@ fieldset.fs-subj legend { color: #1d5fa3; } fieldset.fs-sen legend { color: #1f7
 .brand span { line-height: 1.15; }
 .brand small { display: block; margin-top: 2px; font-size: .74rem; font-weight: 600; color: var(--blue); white-space: nowrap; }
 .mail { overflow-wrap: anywhere; }
+
+/* Gone to Valhalla (In Memoriam) */
+.valhead { background: var(--navy); color: #fff; text-align: center; border-top: 4px solid var(--sky); }
+.valhead h1 { color: #fff; margin: 6px 0 2px; }
+.valhead .vsub { color: #BFE0F5; letter-spacing: .08em; margin: 0 0 10px; }
+.vcard h2 { margin: 0; font-size: 1.15rem; }
+.vcard h2 a { color: var(--navy); text-decoration: none; }
+.vtop { display: flex; gap: 12px; align-items: center; }
